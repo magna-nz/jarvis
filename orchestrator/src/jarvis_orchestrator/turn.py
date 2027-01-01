@@ -22,7 +22,6 @@ from .tools import Tools
 # The per-turn timing line has a logger of its own, so it can be sent
 # somewhere else or switched off without touching the rest.
 turn_log = logging.getLogger("jarvis_orchestrator.turns")
-log = logging.getLogger(__name__)
 
 # The tags some models put around their reasoning. It is never spoken.
 _THINK_TAG = re.compile(r"<(/?)think>", re.IGNORECASE)
@@ -145,10 +144,7 @@ class Orchestrator:
         A failed turn leaves the session's history as it was, so the person
         can simply ask again.
         """
-        try:
-            started = self._clock()
-        except Exception:  # noqa: BLE001 - as in _since
-            started = 0.0
+        started = self._read_clock()
         timings = Timings()
         facts: dict[str, Any] = {"session": session_id, "room": room, "text_chars": len(text)}
         outcome = "error"
@@ -177,23 +173,32 @@ class Orchestrator:
                     # Given up on while still waiting for the session.
                     timings.wait = timings.total
                 _log_turn(outcome, timings, facts)
-            except Exception:  # noqa: BLE001
-                log.debug("the turn's timing line could not be written", exc_info=True)
+            except Exception:  # noqa: BLE001, S110 - there is nowhere left to report it
+                pass
 
-    def _since(self, started: float) -> float:
-        # Never raises and never negative: it is called where a turn is
-        # ending, and must not put an error of its own in the way.
+    def _read_clock(self) -> float | None:
+        """The time now, or None if the clock cannot be read. Never raises:
+        it is called where a turn is ending, and must not put an error of
+        its own in the way."""
         try:
-            return max(0.0, self._clock() - started)
+            return self._clock()
         except Exception:  # noqa: BLE001
+            return None
+
+    def _since(self, started: float | None) -> float:
+        """Seconds since a reading; never negative, and 0 if either reading
+        is missing, so a clock that failed once cannot invent a long time."""
+        now = self._read_clock()
+        if started is None or now is None:
             return 0.0
+        return max(0.0, now - started)
 
     async def _converse(
         self,
         text: str,
         session_id: str | None,
         room: str | None,
-        started: float,
+        started: float | None,
         timings: Timings,
         facts: dict[str, Any],
     ) -> TurnResult:
@@ -260,7 +265,7 @@ class Orchestrator:
             # answer has to be words. Each round with tools makes at least one
             # call, so this loop runs at most max_tool_calls + 1 times.
             offered = specs if calls_made < self._max_tool_calls else []
-            asked = self._since(0.0)
+            asked = self._read_clock()
             try:
                 answer = await self._llm.complete(messages, offered or None)
             finally:
@@ -289,7 +294,7 @@ class Orchestrator:
                     result = f"Error: there is no tool called {call.name[:80]!r}."
                 else:
                     calls_made += 1
-                    called = self._since(0.0)
+                    called = self._read_clock()
                     worked = False
                     try:
                         result = await tools.call(call.name, call.arguments, room=room)

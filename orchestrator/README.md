@@ -133,6 +133,8 @@ What was said and what was answered are never in the log, only their lengths.
 A failed request is logged too, with the time it had spent. When the LLM
 server refuses a request, what it said is left out as well, because it can
 quote the request back; `LOG_LEVEL=debug` shows it, and is for debugging only.
+The HTTP libraries' own line for every request to the LLM and to tool servers
+is switched off too, unless `LOG_LEVEL=debug`.
 
 To see only these lines:
 

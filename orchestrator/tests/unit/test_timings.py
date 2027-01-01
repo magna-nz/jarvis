@@ -261,7 +261,8 @@ async def test_a_turn_given_up_on_while_waiting_reports_the_wait(caplog):
     await asyncio.sleep(0.01)
     clock.time += 2.0
     second.cancel()
-    await asyncio.gather(second, return_exceptions=True)
+    (ended,) = await asyncio.gather(second, return_exceptions=True)
+    assert isinstance(ended, asyncio.CancelledError)
     (line,) = turn_lines(caplog)
     assert line["outcome"] == "cancelled"
     assert (line["total_ms"], line["wait_ms"], line["llm_calls"]) == (2000, 2000, 0)
@@ -282,7 +283,8 @@ async def test_a_turn_cancelled_inside_a_tool_still_counts_the_tool(caplog):
     turn = asyncio.create_task(jarvis.converse("go"))
     await asyncio.sleep(0.05)
     turn.cancel()
-    await asyncio.gather(turn, return_exceptions=True)
+    (ended,) = await asyncio.gather(turn, return_exceptions=True)
+    assert isinstance(ended, asyncio.CancelledError)
     (line,) = turn_lines(caplog)
     assert line["outcome"] == "cancelled"
     assert line["tools"] == [{"name": "demo__slow", "ms": 500, "ok": False}]
@@ -422,3 +424,98 @@ async def test_what_the_llm_server_says_when_it_refuses_is_not_logged(caplog):
     assert "swordfish" not in response.text
     assert "swordfish" not in "\n".join(r.getMessage() for r in caplog.records)
     assert turn_lines(caplog)[0]["outcome"] == "llm_failed"
+
+
+# --- second review round
+
+
+async def test_a_turn_that_ran_out_of_time_while_waiting_reports_the_wait(caplog):
+    llm = FakeLLM("first")
+    llm.gate = asyncio.Event()
+    sessions = SessionStore(idle_seconds=300, max_exchanges=10, max_count=100)
+    patient = Orchestrator(llm, sessions, now=lambda: NOW)
+    hurried = Orchestrator(llm, sessions, now=lambda: NOW, turn_timeout_seconds=0.2)
+    first = asyncio.create_task(patient.converse("one", session_id="s"))
+    await asyncio.sleep(0.01)
+    with pytest.raises(LLMUnavailable):
+        await hurried.converse("the second", session_id="s")
+    late = next(line for line in turn_lines(caplog) if line["text_chars"] == len("the second"))
+    assert late["outcome"] == "llm_unavailable" and late["llm_calls"] == 0
+    assert late["wait_ms"] == late["total_ms"] >= 150
+    llm.gate.set()
+    await asyncio.gather(first, return_exceptions=True)
+
+
+async def test_a_clock_that_fails_once_does_not_invent_a_long_time(caplog):
+    readings = iter([100.0, 100.0, RuntimeError("hiccup"), 100.1, 100.1, 100.1])
+
+    def clock() -> float:
+        reading = next(readings, 100.1)
+        if isinstance(reading, Exception):
+            raise reading
+        return reading
+
+    sessions = SessionStore(idle_seconds=300, max_exchanges=10, max_count=100)
+    result = await Orchestrator(FakeLLM("ok"), sessions, now=lambda: NOW, clock=clock).converse(
+        "hi"
+    )
+    assert result.timings.total_ms == 100 and result.timings.llm_ms <= 100
+
+
+async def test_every_way_a_tool_call_can_fail_says_so_itself():
+    """Not left to the text: the result carries whether it worked."""
+    import copy
+
+    from mcp.server.mcpserver import MCPServer
+
+    from jarvis_orchestrator.tools import Toolbox, ToolResult, ToolServer
+
+    fake = MCPServer("demo", log_level="ERROR")
+
+    @fake.tool()
+    def lamp(room: str) -> str:
+        return f"{room} lamp on"
+
+    @fake.tool()
+    def broken() -> str:
+        raise RuntimeError("it fell over")
+
+    server = ToolServer(
+        "demo", None, target=fake, call_timeout_seconds=5, connect_timeout_seconds=5,
+        retry_seconds=30,
+    )  # fmt: skip
+    box = Toolbox(servers=[server])
+    await box.start(wait_seconds=5)
+    try:
+        results = {
+            "worked": await box.call("demo__lamp", "{}", room="kitchen"),
+            "unknown": await box.call("demo__nope", "{}", room=None),
+            "bad json": await box.call("demo__lamp", "{", room="kitchen"),
+            "not an object": await box.call("demo__lamp", "[]", room="kitchen"),
+            "no room": await box.call("demo__lamp", "{}", room=None),
+            "raised": await box.call("demo__broken", "{}", room=None),
+        }
+    finally:
+        await box.aclose()
+    assert all(type(result) is ToolResult for result in results.values()), results
+    assert {name: result.ok for name, result in results.items()} == {
+        "worked": True,
+        "unknown": False,
+        "bad json": False,
+        "not an object": False,
+        "no room": False,
+        "raised": False,
+    }
+    copied = copy.deepcopy(results["worked"])
+    assert copied == "kitchen lamp on" and copied.ok is True
+
+
+def test_in_daily_use_the_http_libraries_do_not_log_each_request(monkeypatch):
+    import jarvis_orchestrator.__main__ as entry
+
+    monkeypatch.setattr(entry.uvicorn, "run", lambda *args, **kwargs: None)
+    for name in ("httpx", "httpx2"):
+        logging.getLogger(name).setLevel(logging.NOTSET)
+    entry.main()
+    assert not logging.getLogger("httpx").isEnabledFor(logging.INFO)
+    assert not logging.getLogger("httpx2").isEnabledFor(logging.INFO)

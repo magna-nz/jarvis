@@ -3,6 +3,7 @@
 import io
 import json
 import logging
+import re
 import sys
 
 import pytest
@@ -106,7 +107,7 @@ def test_ask_prints_tool_time_apart_from_the_llms(stack):
     ]
     status, out, err = ask(url, "water the garden")
     assert status == 0 and out == "The garden did not answer.\n"
-    assert "LLM" in err and "tools 1." in err
+    assert re.search(r"LLM \d+\.\d\d s, tools \d+\.\d\d s\)", err)
 
 
 def test_a_conversation_through_ask_keeps_its_session(stack):

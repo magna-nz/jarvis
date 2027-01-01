@@ -331,3 +331,45 @@ def test_an_address_with_a_path_keeps_it():
     assert cli.main(["ask", "--url", "http://host/jarvis/", "hi"], stdout=run.out,
                     stderr=run.err, client=client) == 0  # fmt: skip
     assert seen == ["http://host/jarvis/v1/converse"]
+
+
+# --- second review round
+
+
+@pytest.mark.parametrize("session", ["  ", " s", "s" * 129, 7, None])
+def test_a_session_id_that_could_not_be_sent_back_ends_the_conversation(session):
+    run = Run(lambda request: httpx.Response(200, json={"reply": "ok", "session_id": session}))
+    assert run("ask", stdin=["one\n", "two\n"]) == 1
+    assert len(run.sent) == 1
+
+
+@pytest.mark.parametrize("port", ["-1", "0", "99999"])
+def test_an_impossible_port_is_refused(port):
+    run = Run()
+    assert run("ask", "--url", f"http://host:{port}", "hi") == 2
+    assert run.sent == []
+
+
+def test_the_real_command_ends_quietly_when_nobody_is_reading(tmp_path):
+    """A real pipe whose reader has gone, and standard error closed as well."""
+    import subprocess
+    import sys
+
+    script = (
+        "import sys, httpx\n"
+        "from jarvis_orchestrator import cli\n"
+        "answer = lambda request: httpx.Response(200, json={'reply': 'x' * 100000, "
+        "'session_id': 's'})\n"
+        "real = cli.main\n"
+        "cli.main = lambda: real(['ask', 'hi'], client=lambda **o: httpx.Client("
+        "transport=httpx.MockTransport(answer), base_url=o['base_url']))\n"
+        "cli.run()\n"
+    )
+    process = subprocess.Popen(
+        [sys.executable, "-c", script], stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    )
+    process.stdout.close()  # the reader goes away before anything is written
+    with process.stderr:
+        errors = process.stderr.read().decode()
+    assert process.wait(timeout=20) == 1
+    assert "Traceback" not in errors and "Exception ignored" not in errors

@@ -10,6 +10,7 @@ the time goes.
 """
 
 import argparse
+import contextlib
 import json
 import math
 import os
@@ -170,7 +171,8 @@ def _usable_address(given: str) -> str | None:
             and not url.query
             and not url.fragment
         )
-        _ = url.port
+        if url.port is not None and not 0 < url.port < 65536:
+            return None
     except Exception:  # noqa: BLE001 - whatever an odd address makes the parser raise
         return None
     if not usable or "?" in given or "#" in given:
@@ -199,7 +201,8 @@ def _run(
                 if timings:
                     print(f"  {timings}", file=err)
         found = answer.get("session_id")
-        return found if isinstance(found, str) and found else None
+        usable = isinstance(found, str) and found.strip() == found and 0 < len(found) <= 128
+        return found if usable else None
 
     status = 0
     # No proxy and nothing else from the environment: this talks to a
@@ -249,4 +252,18 @@ def _run(
 
 
 def run() -> None:
-    sys.exit(main())
+    """The console command. Whatever happens, it ends with a status and
+    without a traceback: even when its own output has been closed."""
+    try:
+        status = main()
+    except Exception:  # noqa: BLE001 - e.g. standard error itself is closed
+        status = 1
+    try:
+        sys.stdout.flush()
+    except Exception:  # noqa: BLE001
+        # The reader has gone. Point the stream somewhere harmless, so the
+        # interpreter does not complain about it again on the way out.
+        with contextlib.suppress(Exception):
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        status = status or 1
+    sys.exit(status)

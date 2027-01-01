@@ -276,6 +276,10 @@ class ToolResult(str):
         result.ok = ok
         return result
 
+    def __getnewargs_ex__(self) -> tuple[tuple[str], dict[str, bool]]:
+        # So it can be copied and pickled like the string it is.
+        return (str(self),), {"ok": self.ok}
+
 
 class Tools(Protocol):
     """What the turn loop needs from the tools, for one turn."""
