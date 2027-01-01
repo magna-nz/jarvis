@@ -45,18 +45,24 @@ need_docker() {
 # exists but cannot be read (Home Assistant on Linux writes it as root), assume
 # there is an account: the safe mistake is to ask for --force.
 has_account() {
+  local found=0
   [ -f "$STATE_DIR/.storage/onboarding" ] && return 0
   [ -e "$STATE_DIR/.storage/auth" ] || return 1
   [ -r "$STATE_DIR/.storage/auth" ] || return 0
-  grep -q '"is_owner": *true' "$STATE_DIR/.storage/auth"
+  grep -q '"is_owner": *true' "$STATE_DIR/.storage/auth" 2>/dev/null || found=$?
+  # 1 is grep's "no match". Anything else means the file could not be read
+  # properly, which is treated like an account.
+  [ "$found" -ne 1 ]
 }
 
 # Stops the script if Docker cannot say; guessing "stopped" would let a live
 # database be packed or overwritten.
 ha_is_running() {
   local running
-  running=$(docker compose ps -q --status running homeassistant 2>&1) \
-    || fail "Could not ask Docker whether Home Assistant is running: $running"
+  # Warnings go to stderr and are dropped, so they are not mistaken for a
+  # container id.
+  running=$(docker compose ps -q --status running homeassistant 2>/dev/null) \
+    || fail "Could not ask Docker whether Home Assistant is running. Run 'docker compose ps' here to see why."
   [ -n "$running" ]
 }
 
@@ -100,6 +106,31 @@ do_export() {
   [ "$was_running" = yes ] || echo "Home Assistant was not running and has been left stopped."
 }
 
+# Moves everything directly inside $1 into $2. With a third argument,
+# configuration.yaml stays where it is. Returns non-zero if any move fails.
+move_contents() {
+  local from=$1 to=$2 keep=${3:-} item
+  for item in "$from"/* "$from"/.[!.]* "$from"/..?*; do
+    [ -e "$item" ] || [ -L "$item" ] || continue
+    if [ -n "$keep" ] && [ "$(basename "$item")" = configuration.yaml ]; then
+      continue
+    fi
+    mv "$item" "$to"/ || return 1
+  done
+}
+
+# Runs when an import ends, however it ends.
+finish_import() {
+  rm -rf "$incoming"
+  # Only empty if the swap finished or was undone; never delete files here.
+  [ -z "$outgoing" ] || rmdir "$outgoing" 2>/dev/null || \
+    echo "The previous files are still in deploy/${outgoing#./}; move them back into $STATE_DIR/ by hand." >&2
+  if [ "$restart_on_exit" = yes ]; then
+    echo "Starting Home Assistant again..."
+    docker compose start homeassistant || true
+  fi
+}
+
 do_import() {
   local archive="" force=no arg
   for arg in "$@"; do
@@ -121,8 +152,9 @@ do_import() {
   # Unpack beside the real directory first. Nothing that exists is touched
   # until the archive has unpacked in full and looks like Home Assistant state.
   incoming=$(mktemp -d ./ha-incoming.XXXXXX)
+  outgoing=""
   restart_on_exit=no
-  trap 'rm -rf "$incoming"; if [ "$restart_on_exit" = yes ]; then echo "Starting Home Assistant again, unchanged..."; docker compose start homeassistant; fi' EXIT
+  trap finish_import EXIT
   echo "Unpacking $archive to check it..."
   tar -xzf "$archive" -C "$incoming" \
     || fail "$archive could not be unpacked. Nothing was changed."
@@ -144,31 +176,48 @@ do_import() {
   if ha_is_running; then
     echo "Stopping Home Assistant..."
     docker compose stop homeassistant
+    # From here until the new state is in place and started, any exit starts
+    # Home Assistant again on whatever state is then in the directory.
     restart_on_exit=yes
   fi
 
   # Checked again now that Home Assistant has written everything out: an
   # account may have been created while this was running.
-  if has_account; then
-    [ "$force" = yes ] || fail "An account was created on this machine while the import was starting. Nothing was changed. Add --force to replace it."
-    local backup
-    backup=jarvis-ha-state-replaced-$(date +%Y%m%d-%H%M%S).tar.gz
-    echo "Backing up the current setup to $backup..."
-    pack "$backup"
-  elif [ -d "$STATE_DIR/.storage" ]; then
-    echo "This machine has a blank Home Assistant with no account; replacing it."
+  if has_account && [ "$force" != yes ]; then
+    fail "An account was created on this machine while the import was starting. Nothing was changed. Add --force to replace it."
+  fi
+  if [ -d "$STATE_DIR/.storage" ]; then
+    if has_account || [ "$force" = yes ]; then
+      local backup
+      backup=jarvis-ha-state-replaced-$(date +%Y%m%d-%H%M%S).tar.gz
+      echo "Backing up the current setup to $backup..."
+      pack "$backup"
+    else
+      echo "This machine has a blank Home Assistant with no account; replacing it."
+    fi
   fi
 
+  # Swap: move the current files aside, move the new ones in. If either half
+  # fails, everything is moved back, so the directory is never left mixed.
   echo "Replacing $STATE_DIR/ with the archive's contents..."
-  restart_on_exit=no
   mkdir -p "$STATE_DIR"
-  find "$STATE_DIR" -mindepth 1 -maxdepth 1 ! -name configuration.yaml -exec rm -rf {} + \
-    || fail "Could not clear $STATE_DIR/. It may be partly removed; import again once the cause is fixed."
-  find "$incoming" -mindepth 1 -maxdepth 1 -exec mv {} "$STATE_DIR"/ \; \
-    || fail "Could not move the unpacked files into $STATE_DIR/. Import again once the cause is fixed."
+  outgoing=$(mktemp -d ./ha-outgoing.XXXXXX)
+  if ! move_contents "$STATE_DIR" "$outgoing" keep-configuration; then
+    move_contents "$outgoing" "$STATE_DIR" || true
+    fail "Could not move the current files out of $STATE_DIR/ (are they owned by another user?). They were put back and nothing was changed."
+  fi
+  if ! move_contents "$incoming" "$STATE_DIR"; then
+    move_contents "$STATE_DIR" "$incoming" keep-configuration || true
+    move_contents "$outgoing" "$STATE_DIR" || true
+    fail "Could not move the unpacked files into $STATE_DIR/. The previous files were put back and nothing was changed."
+  fi
 
   echo "Starting the stack..."
-  docker compose up -d
+  docker compose up -d \
+    || fail "The state was imported but the stack did not start. Fix the cause above and run: docker compose up -d"
+  restart_on_exit=no
+  rm -rf "$outgoing"
+  outgoing=""
 
   local port
   port=$(grep -E '^HA_PORT=' .env | tail -n 1 | cut -d= -f2- | tr -d '\r"')

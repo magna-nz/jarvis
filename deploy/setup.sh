@@ -25,6 +25,14 @@ cd "$(dirname "$0")"
 # Docker sees them, which breaks paths inside containers. These turn that off.
 export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
 
+# The account, if given in the environment. The password is copied into a
+# variable that is not exported and removed from the environment before
+# anything else runs, so no command started below inherits it.
+{ set +x; } 2>/dev/null
+ha_username=${HA_USERNAME:-}
+ha_password=${HA_PASSWORD:-}
+unset HA_PASSWORD
+
 LOG_FILE=${LOG_FILE:-setup.log}
 # How long to wait for the first start, which downloads the Whisper model and
 # the Piper voice.
@@ -73,8 +81,8 @@ report_http() {
     log "  no answer (curl exit $status): $out"
     return 1
   fi
-  code=${out#HTTP }
-  code=${code%% *}
+  # The status from curl's own summary, wherever it sits among any warnings.
+  code=$(printf '%s' "$out" | sed -n 's/.*HTTP \([0-9][0-9][0-9]\) from .*/\1/p')
   case "$code" in
     2*|3*) log "  ok: $out"; return 0 ;;
     *) log "  answered with an error: $out"; return 1 ;;
@@ -87,7 +95,7 @@ check_http() {
   local url=$1 out status
   log "GET $url   (from this machine, ${CHECK_SECONDS}s limit)"
   status=0
-  out=$(curl -sS -o /dev/null -m "$CHECK_SECONDS" \
+  out=$(curl -sS --noproxy '*' -o /dev/null -m "$CHECK_SECONDS" \
     -w 'HTTP %{http_code} from %{remote_ip}:%{remote_port} in %{time_total}s' "$url" 2>&1) || status=$?
   report_http "$status" "$out"
 }
@@ -98,7 +106,7 @@ check_http_from_ha() {
   local url=$1 out status
   log "GET $url   (from inside the homeassistant container, ${CHECK_SECONDS}s limit)"
   status=0
-  out=$(docker compose exec -T homeassistant curl -sS -o /dev/null -m "$CHECK_SECONDS" \
+  out=$(docker compose exec -T homeassistant curl -sS --noproxy '*' -o /dev/null -m "$CHECK_SECONDS" \
     -w 'HTTP %{http_code} from %{remote_ip}:%{remote_port} in %{time_total}s' "$url" 2>&1) || status=$?
   report_http "$status" "$out"
 }
@@ -109,7 +117,7 @@ check_http_from_ha() {
 check_tcp() {
   local host=$1 port=$2 connected
   log "TCP $host:$port   (from this machine, ${CHECK_SECONDS}s limit)"
-  connected=$(curl -s -o /dev/null --connect-timeout "$CHECK_SECONDS" -m "$CHECK_SECONDS" \
+  connected=$(curl -s --noproxy '*' -o /dev/null --connect-timeout "$CHECK_SECONDS" -m "$CHECK_SECONDS" \
     -w '%{time_connect}' "http://$host:$port/" 2>/dev/null || true)
   case "$connected" in
     *[1-9]*) log "  ok: connected in ${connected}s"; return 0 ;;
@@ -230,7 +238,7 @@ main() {
     check_http "http://$ollama_ip:$ollama_port/api/version" \
       || fail "Ollama at $ollama_ip:$ollama_port did not answer from this machine. Check that it is running there, that it listens on the network (OLLAMA_HOST=0.0.0.0), and that no firewall or VLAN rule blocks TCP $ollama_port from this machine to $ollama_ip."
     local tags
-    tags=$(curl -sS -m "$CHECK_SECONDS" "http://$ollama_ip:$ollama_port/api/tags" 2>/dev/null || true)
+    tags=$(curl -sS --noproxy '*' -m "$CHECK_SECONDS" "http://$ollama_ip:$ollama_port/api/tags" 2>/dev/null || true)
     if grep -q "\"$ollama_model\"" <<<"$tags"; then
       log "Ollama has the model $ollama_model."
     else
@@ -265,7 +273,7 @@ main() {
 
   say "Waiting for Home Assistant"
   while :; do
-    code=$(curl -s -o /dev/null -m "$CHECK_SECONDS" -w '%{http_code}' "http://$host:$ha_port/" || true)
+    code=$(curl -s --noproxy '*' -o /dev/null -m "$CHECK_SECONDS" -w '%{http_code}' "http://$host:$ha_port/" || true)
     case "$code" in
       2*|3*) break ;;
     esac
@@ -316,7 +324,7 @@ main() {
   # Home Assistant lists its first-run steps at /api/onboarding, and removes
   # that page (404) once all of them are done.
   local has_account=no onboarding
-  onboarding=$(curl -s -m "$CHECK_SECONDS" -w '\nHTTP %{http_code}' "http://$host:$ha_port/api/onboarding" || true)
+  onboarding=$(curl -s --noproxy '*' -m "$CHECK_SECONDS" -w '\nHTTP %{http_code}' "http://$host:$ha_port/api/onboarding" || true)
   case "$onboarding" in
     *'"step":"user","done":true'*|*'HTTP 404') has_account=yes ;;
   esac
@@ -328,7 +336,7 @@ main() {
     return
   fi
 
-  if [ -z "${HA_USERNAME:-}" ] || [ -z "${HA_PASSWORD:-}" ]; then
+  if [ -z "$ha_username" ] || [ -z "$ha_password" ]; then
     if [ ! -t 0 ]; then
       fail "Home Assistant is not configured: there is no terminal to ask for the account on, and HA_USERNAME and HA_PASSWORD are not set. Set them, or set SKIP_CONFIGURE=1 to leave Home Assistant alone. The services are up."
     fi
@@ -339,26 +347,26 @@ main() {
       printf 'Choose the Home Assistant account you will log in with.\n' >/dev/tty
     fi
     printf '(Press Enter at the username to skip this and configure by hand.)\n' >/dev/tty
-    if [ -z "${HA_USERNAME:-}" ]; then
+    if [ -z "$ha_username" ]; then
       printf 'Username: ' >/dev/tty
-      IFS= read -r HA_USERNAME </dev/tty
+      IFS= read -r ha_username </dev/tty
     fi
-    if [ -z "$HA_USERNAME" ]; then
+    if [ -z "$ha_username" ]; then
       log "Skipped at the username prompt."
       finish_without_configuring "$host:$ha_port"
       return
     fi
     local again
     printf 'Password: ' >/dev/tty
-    IFS= read -rs HA_PASSWORD </dev/tty
+    IFS= read -rs ha_password </dev/tty
     printf '\n' >/dev/tty
     if [ "$has_account" = no ]; then
       printf 'Password again: ' >/dev/tty
       IFS= read -rs again </dev/tty
       printf '\n' >/dev/tty
-      [ "$HA_PASSWORD" = "$again" ] || fail "The two passwords did not match. Nothing was created. Run this again."
+      [ "$ha_password" = "$again" ] || fail "The two passwords did not match. Nothing was created. Run this again."
     fi
-    [ -n "$HA_PASSWORD" ] || fail "The password was empty. Nothing was created. Run this again."
+    [ -n "$ha_password" ] || fail "The password was empty. Nothing was created. Run this again."
   fi
 
   # The password goes to the script on its standard input. It is never put on
@@ -373,8 +381,8 @@ main() {
     || fail "Could not copy configure-ha.py into the homeassistant container."
   log "\$ docker compose exec homeassistant python3 /tmp/configure-ha.py"
   log "(lines from here to the result are timed by the container's clock)"
-  printf '%s\n' "$HA_PASSWORD" | docker compose exec -T \
-    -e "HA_USERNAME=$HA_USERNAME" \
+  printf '%s\n' "$ha_password" | docker compose exec -T \
+    -e "HA_USERNAME=$ha_username" \
     -e "HA_PASSWORD_ON_STDIN=1" \
     -e "TZ=$ha_tz" \
     -e "WHISPER_LANGUAGE=$whisper_language" \

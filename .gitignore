@@ -12,8 +12,10 @@ deploy/homeassistant/*
 # tokens. Any archive in deploy/ is ignored, whatever it was named.
 deploy/*.tar.gz
 deploy/*.tgz
-# Where an import unpacks before it replaces anything.
+# Working directories of an import: the unpacked archive, and the files it
+# replaces until the swap is complete.
 deploy/ha-incoming.*
+deploy/ha-outgoing.*
 
 # The record setup.sh keeps of each run.
 deploy/setup.log

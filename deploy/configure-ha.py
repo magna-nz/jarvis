@@ -123,7 +123,10 @@ class HomeAssistant:
     async def receive(self):
         """The next websocket message, or a failure if none comes in time."""
         try:
-            return await self.ws.receive_json(timeout=WS_SECONDS)
+            # The outer limit bounds the whole wait; the inner one alone is
+            # restarted by Home Assistant's keep-alive pings.
+            async with asyncio.timeout(WS_SECONDS):
+                return await self.ws.receive_json(timeout=WS_SECONDS)
         except TimeoutError:
             raise Failed(
                 f"Home Assistant sent nothing on the websocket for {WS_SECONDS}s."
@@ -428,26 +431,37 @@ async def ensure_ollama(ha):
     if not entity:
         raise Failed("The Ollama conversation agent was added but has no entity.")
     log(f"conversation agent: {entity}")
-    # Agents this script made earlier for another model. They are removed once
-    # the pipeline no longer points at them.
-    stale = [
-        s
-        for s in subentries
-        if s["subentry_type"] == "conversation"
-        and s["title"].startswith(prefix)
-        and s["title"] != agent_name
-    ]
-    return entity, entry["entry_id"], stale
+    return entity, entry["entry_id"]
 
 
-async def remove_stale_agents(ha, entry_id, stale):
-    for subentry in stale:
-        await ha.command(
-            "config_entries/subentries/delete",
-            entry_id=entry_id,
-            subentry_id=subentry["subentry_id"],
-        )
-        log(f"removed the earlier agent '{subentry['title']}'")
+async def remove_replaced_agent(ha, entry_id, old_entity, new_entity):
+    """Removes the agent the pipeline used before, if this script made it.
+
+    Only that one agent is considered: it must be the one the pipeline was
+    pointing at, belong to this Ollama entry and carry this script's name
+    pattern. Any other agent, whatever it is called, is left alone.
+    """
+    if not old_entity or old_entity == new_entity:
+        return
+    prefix = f"{setting('ASSISTANT_NAME')} ("
+    registry = await ha.command("config/entity_registry/list")
+    old = next((e for e in registry if e["entity_id"] == old_entity), None)
+    if not old or old.get("config_entry_id") != entry_id or not old.get("config_subentry_id"):
+        log(f"the pipeline's earlier agent {old_entity} is not one of ours; left alone")
+        return
+    subentries = await ha.command("config_entries/subentries/list", entry_id=entry_id)
+    subentry = next(
+        (s for s in subentries if s["subentry_id"] == old["config_subentry_id"]), None
+    )
+    if not subentry or not subentry["title"].startswith(prefix):
+        log(f"the pipeline's earlier agent {old_entity} is not one of ours; left alone")
+        return
+    await ha.command(
+        "config_entries/subentries/delete",
+        entry_id=entry_id,
+        subentry_id=subentry["subentry_id"],
+    )
+    log(f"removed the earlier agent '{subentry['title']}'")
 
 
 async def piper_voice(ha, tts_engine):
@@ -491,6 +505,7 @@ async def ensure_pipeline(ha, conversation, stt, tts):
 
     listing = await ha.command("assist_pipeline/pipeline/list")
     existing = next((p for p in listing["pipelines"] if p["name"] == name), None)
+    previous_agent = existing["conversation_engine"] if existing else None
     if existing is None:
         pipeline = await ha.command("assist_pipeline/pipeline/create", **wanted)
         log(f"voice pipeline '{name}' created")
@@ -508,7 +523,7 @@ async def ensure_pipeline(ha, conversation, stt, tts):
         log(f"'{name}' is now the preferred assistant")
     else:
         log(f"'{name}' is already the preferred assistant")
-    return pipeline["id"]
+    return pipeline["id"], previous_agent
 
 
 async def wait_until_ready(ha, entity):
@@ -614,11 +629,11 @@ async def main():
             tts = await ensure_wyoming(ha, "tts", "PIPER_HOST", "PIPER_CONTAINER_PORT", "Piper")
 
             say("The LLM: Ollama")
-            conversation, ollama_entry, stale = await ensure_ollama(ha)
+            conversation, ollama_entry = await ensure_ollama(ha)
 
             say(f"Voice pipeline '{setting('ASSISTANT_NAME')}'")
-            pipeline_id = await ensure_pipeline(ha, conversation, stt, tts)
-            await remove_stale_agents(ha, ollama_entry, stale)
+            pipeline_id, previous_agent = await ensure_pipeline(ha, conversation, stt, tts)
+            await remove_replaced_agent(ha, ollama_entry, previous_agent, conversation)
 
             say("Asking a question through the pipeline")
             await wait_until_ready(ha, conversation)
