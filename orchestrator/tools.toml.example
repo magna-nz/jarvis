@@ -37,10 +37,16 @@
 # ]
 
 # A server started as a local process and spoken to over stdin and stdout.
+#
+# This one is the reminders tool server, which comes with the orchestrator:
+# "remind me at six to ring Mum". A command with no path in it that is
+# installed beside the orchestrator is run from there.
 # [servers.reminders]
 # command = "jarvis-tool-reminders"
 # args = []
 # # The process gets PATH, HOME and a few like them, plus these. It does not
-# # inherit the orchestrator's environment.
-# env = { LOG_LEVEL = "warning" }
+# # inherit the orchestrator's environment. JARVIS_URL is where the
+# # orchestrator listens, for the tool to call it back; it is only needed
+# # when that is not port 8700.
+# env = { JARVIS_URL = "http://127.0.0.1:8700" }
 # cwd = "/path/to/run/it/in"

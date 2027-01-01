@@ -1,0 +1,262 @@
+"""The reminders tool server against the real service.
+
+First the server alone, as an MCP client sees it, calling a running
+orchestrator. Then the whole chain: a stand-in LLM asks for the tool, the
+orchestrator starts the server as a process, and the reminder is made with
+the room and the puck of the request.
+"""
+
+import json
+import sys
+import time
+from collections.abc import Iterator
+from datetime import datetime, timedelta
+
+import httpx
+import pytest
+from mcp import Client
+
+from jarvis_orchestrator.app import create_app
+from jarvis_orchestrator.config import Settings
+from jarvis_orchestrator.reminder_tools import build_server
+from tests.fakes import FakeLLMServer, serve
+
+
+@pytest.fixture
+def service(tmp_path) -> Iterator[str]:
+    settings = Settings(
+        _env_file=None,
+        llm_base_url="http://127.0.0.1:9/v1",  # never called
+        reminders_file=str(tmp_path / "reminders.db"),
+    )
+    with serve(create_app(settings)) as url:
+        yield url
+
+
+@pytest.fixture
+def tools(service) -> str:
+    """The address the tool server is to call. Each call below opens the
+    server afresh: it keeps nothing between calls."""
+    return service
+
+
+async def call(url: str, name: str, **arguments) -> tuple[str, bool]:
+    async with Client(build_server(url)) as client:
+        result = await client.call_tool(name, arguments)
+    return result.content[0].text, bool(result.is_error)
+
+
+def reminders(service: str, state: str = "pending") -> list[dict]:
+    return httpx.get(f"{service}/v1/reminders", params={"state": state}).json()["reminders"]
+
+
+def due(reminder: dict) -> datetime:
+    return datetime.fromisoformat(reminder["due"]).astimezone().replace(tzinfo=None)
+
+
+async def test_the_three_tools_are_offered(tools):
+    async with Client(build_server(tools)) as client:
+        offered = {tool.name: tool for tool in (await client.list_tools()).tools}
+    assert set(offered) == {"create", "list", "cancel"}
+    assert "room" in offered["create"].input_schema["properties"]
+    assert offered["create"].input_schema["required"] == ["text"]
+
+
+async def test_a_reminder_in_minutes(tools, service):
+    before = datetime.now()
+    text, failed = await call(tools, "create", text="take the bread out", in_minutes=20)
+    assert not failed
+    assert text.startswith("Reminder set for ") and text.endswith(": take the bread out.")
+    (made,) = reminders(service)
+    assert timedelta(minutes=19, seconds=55) < due(made) - before < timedelta(minutes=20, seconds=5)
+
+
+async def test_a_reminder_at_a_time_said_back_in_words(tools, service):
+    text, failed = await call(tools, "create", text="ring Mum", time="6pm", day="tomorrow")
+    assert (text, failed) == ("Reminder set for 6 PM tomorrow: ring Mum.", False)
+    (made,) = reminders(service)
+    tomorrow = (datetime.now() + timedelta(days=1)).date()
+    assert due(made) == datetime(tomorrow.year, tomorrow.month, tomorrow.day, 18, 0)
+
+
+async def test_at_six_is_the_next_six(tools, service):
+    await call(tools, "create", text="ring Mum", time="6")
+    (made,) = reminders(service)
+    ahead = due(made) - datetime.now()
+    assert timedelta(0) < ahead <= timedelta(hours=12)
+    assert (due(made).hour % 12, due(made).minute) == (6, 0)
+
+
+async def test_the_room_is_kept_and_the_words_are_tidied(tools, service):
+    await call(tools, "create", text="Remind me to ring Mum", in_minutes=5, room="Kitchen")
+    (made,) = reminders(service)
+    assert (made["text"], made["room"]) == ("ring Mum", "Kitchen")
+
+
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        ({"text": "ring Mum"}, "needs a time"),
+        ({"text": "ring Mum", "time": "whenever"}, "not a time"),
+        ({"text": "ring Mum", "time": "6", "in_minutes": 5}, "not both"),
+        ({"text": "  ", "in_minutes": 5}, "something to say"),
+        ({"text": "x" * 300, "in_minutes": 5}, "200 characters"),
+    ],
+)
+async def test_a_reminder_that_cannot_be_set_says_why(tools, service, arguments, message):
+    text, failed = await call(tools, "create", **arguments)
+    assert failed
+    assert message in text
+    assert reminders(service) == []
+
+
+async def test_listing(tools):
+    assert await call(tools, "list") == ("No reminders are waiting.", False)
+    await call(tools, "create", text="ring Mum", time="6pm", day="tomorrow")
+    assert await call(tools, "list") == (
+        "1 reminder is waiting: ring Mum, at 6 PM tomorrow.",
+        False,
+    )
+    await call(tools, "create", text="feed the cat", time="7am", day="tomorrow")
+    assert await call(tools, "list") == (
+        "2 reminders are waiting: feed the cat, at 7 AM tomorrow; ring Mum, at 6 PM tomorrow.",
+        False,
+    )
+
+
+async def test_cancelling_by_what_it_is_for(tools, service):
+    await call(tools, "create", text="ring Mum", time="6pm", day="tomorrow")
+    await call(tools, "create", text="feed the cat", time="7am", day="tomorrow")
+    text, failed = await call(tools, "cancel", about="the reminder to ring mum")
+    assert (text, failed) == ("Cancelled: ring Mum, at 6 PM tomorrow.", False)
+    assert [r["text"] for r in reminders(service)] == ["feed the cat"]
+    # Nearly the words: the only one that shares any.
+    text, failed = await call(tools, "cancel", about="feeding the cat")
+    assert not failed
+    assert reminders(service) == []
+
+
+async def test_cancelling_what_is_not_clear_changes_nothing(tools, service):
+    text, failed = await call(tools, "cancel", about="ring Mum")
+    assert failed and "nothing to cancel" in text
+    await call(tools, "create", text="ring Mum", time="6pm", day="tomorrow")
+    await call(tools, "create", text="ring the dentist", time="9am", day="tomorrow")
+    text, failed = await call(tools, "cancel", about="ring")
+    assert failed and "more than one reminder matches" in text and "ring the dentist" in text
+    text, failed = await call(tools, "cancel", about="the laundry")
+    assert failed and "no reminder matches" in text
+    assert len(reminders(service)) == 2
+
+
+async def test_cancelling_all(tools, service):
+    await call(tools, "create", text="ring Mum", in_minutes=5)
+    await call(tools, "create", text="feed the cat", in_minutes=6)
+    text, failed = await call(tools, "cancel", about="all")
+    assert not failed and text.startswith("Cancelled: ")
+    assert reminders(service) == []
+
+
+async def test_with_the_orchestrator_away_every_tool_says_so():
+    for name, arguments in [
+        ("create", {"text": "ring Mum", "in_minutes": 5}),
+        ("list", {}),
+        ("cancel", {"about": "ring Mum"}),
+    ]:
+        text, failed = await call("http://127.0.0.1:9", name, **arguments)
+        assert failed and "could not be reached" in text
+
+
+# --- the whole chain
+
+
+@pytest.fixture
+def llm_server() -> Iterator[tuple[FakeLLMServer, str]]:
+    fake = FakeLLMServer()
+    with serve(fake.app) as url:
+        yield fake, url
+
+
+def test_a_request_makes_a_reminder_for_its_room_and_puck(tmp_path, llm_server):
+    fake, llm_url = llm_server
+    # The tool server must call back to the orchestrator, whose port is not
+    # known until it is listening: a fixed free one, then.
+    from tests.fakes import free_port
+
+    port = free_port()
+    config = tmp_path / "tools.toml"
+    config.write_text(
+        "[servers.reminders]\n"
+        f"command = {json.dumps(sys.executable)}\n"
+        'args = ["-m", "jarvis_orchestrator.reminder_tools"]\n'
+        f'env = {{ JARVIS_URL = "http://127.0.0.1:{port}" }}\n'
+    )
+    settings = Settings(
+        _env_file=None,
+        llm_base_url=f"{llm_url}/v1",
+        llm_model="fake-model",
+        tools_config=str(config),
+        reminders_file=str(tmp_path / "reminders.db"),
+        orchestrator_port=port,
+    )
+    import threading
+
+    import uvicorn
+
+    server = uvicorn.Server(
+        uvicorn.Config(create_app(settings), host="127.0.0.1", port=port, log_level="warning")
+    )
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        deadline = time.monotonic() + 20
+        url = f"http://127.0.0.1:{port}"
+        while time.monotonic() < deadline:
+            try:
+                if httpx.get(f"{url}/healthz").json()["tool_servers"] == {"reminders": "connected"}:
+                    break
+            except httpx.HTTPError:
+                pass
+            time.sleep(0.1)
+        fake.script = [
+            {
+                "tool_calls": [
+                    (
+                        "reminders__create",
+                        json.dumps({"text": "ring Mum", "time": "6pm", "day": "tomorrow"}),
+                    )
+                ]
+            },
+            {"content": "I'll remind you at six tomorrow evening."},
+        ]
+        response = httpx.post(
+            f"{url}/v1/converse",
+            json={
+                "text": "remind me at six tomorrow evening to ring Mum",
+                "room": "Kitchen",
+                "satellite_id": "assist_satellite.kitchen",
+            },
+            timeout=30,
+        )
+        assert response.status_code == 200, response.text
+        offered = {tool["function"]["name"] for tool in fake.requests[0]["tools"]}
+        assert offered == {"reminders__create", "reminders__list", "reminders__cancel"}
+        create = next(
+            t["function"] for t in fake.requests[0]["tools"] if "create" in t["function"]["name"]
+        )
+        # The model is never shown the room.
+        assert "room" not in create["parameters"]["properties"]
+        result = fake.requests[1]["messages"][-1]
+        assert result["content"] == "Reminder set for 6 PM tomorrow: ring Mum."
+        (made,) = reminders(url)
+        assert (made["text"], made["room"]) == ("ring Mum", "Kitchen")
+        # The puck is not shown over HTTP; the file has it.
+        import sqlite3
+
+        db = sqlite3.connect(settings.reminders_file)
+        assert db.execute("SELECT satellite_id FROM reminders").fetchall() == [
+            ("assist_satellite.kitchen",)
+        ]
+        db.close()
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)

@@ -30,7 +30,7 @@ from .reminders import (
     utc,
 )
 from .sessions import SessionsFull, SessionStore
-from .tools import Toolbox, Tools, load_server_configs
+from .tools import ServerConfig, Toolbox, Tools, load_server_configs
 from .turn import Orchestrator
 
 log = logging.getLogger(__name__)
@@ -147,6 +147,10 @@ class RemindersResponse(BaseModel):
     reminders: list[ReminderResponse]
 
 
+# Rooms whose puck is remembered; far more than a house has.
+_MAX_ROOMS = 200
+
+
 def create_app(
     settings: Settings | None = None,
     *,
@@ -167,11 +171,16 @@ def create_app(
     # Read here, not at startup, so a mistake in the file stops the service
     # with a clear message before it begins to listen.
     toolbox: Toolbox | None = None
+    # Home Assistant's address and token file, for speaking reminders.
+    ha_url, ha_token_file = settings.ha_url, settings.ha_token_file
     if tools is None:
         path = Path(settings.tools_config or "tools.toml")
         if settings.tools_config or path.is_file():
+            configs = load_server_configs(path)
+            if not ha_url:
+                ha_url, ha_token_file = _home_assistant_in(configs)
             toolbox = Toolbox.from_configs(
-                load_server_configs(path),
+                configs,
                 call_timeout_seconds=settings.tool_timeout_seconds,
                 connect_timeout_seconds=settings.tool_connect_timeout_seconds,
                 retry_seconds=settings.tool_retry_seconds,
@@ -211,10 +220,10 @@ def create_app(
                 turn_timeout_seconds=settings.turn_timeout_seconds,
                 now=now,
             )
-            if deliverer is None and settings.ha_url:
+            if deliverer is None and ha_url:
                 home_assistant = HomeAssistantDelivery(
-                    settings.ha_url,
-                    settings.ha_token_file,
+                    ha_url,
+                    ha_token_file,
                     timeout_seconds=settings.ha_timeout_seconds,
                 )
             store = ReminderStore(settings.reminders_file, max_pending=settings.max_reminders)
@@ -233,7 +242,7 @@ def create_app(
                 "orchestrator ready: model=%s at %s; reminders through %s",
                 settings.llm_model,
                 httpx.URL(settings.llm_base_url).host,
-                "Home Assistant" if settings.ha_url else "the log only",
+                "Home Assistant" if ha_url else "the log only",
             )
             yield
         finally:
@@ -250,6 +259,8 @@ def create_app(
                 await owned.aclose()
 
     app = FastAPI(title="Jarvis orchestrator", lifespan=lifespan)
+    # The puck last heard from in each room, by the room's name.
+    pucks: dict[str, str] = {}
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request: Request, error: RequestValidationError) -> JSONResponse:
@@ -294,6 +305,13 @@ def create_app(
                 422, "text_too_long", f"text is longer than {settings.max_text_length} characters"
             )
         orchestrator: Orchestrator = request.app.state.orchestrator
+        if body.room and body.satellite_id:
+            # Where to speak in that room later: a tool is told the room, not
+            # the puck, so a reminder made in this turn finds its puck here.
+            pucks.pop(body.room, None)
+            pucks[body.room] = body.satellite_id
+            while len(pucks) > _MAX_ROOMS:
+                pucks.pop(next(iter(pucks)))
         try:
             result = await orchestrator.converse(
                 body.text, session_id=body.session_id, room=body.room
@@ -335,7 +353,7 @@ def create_app(
                 body.due.timestamp(),
                 now=clock(),
                 room=body.room,
-                satellite_id=body.satellite_id,
+                satellite_id=body.satellite_id or (pucks.get(body.room) if body.room else None),
             )
         except ReminderError as error:
             return _error(422, "invalid_reminder", str(error))
@@ -367,6 +385,25 @@ def create_app(
         return ReminderResponse.of(cancelled)
 
     return app
+
+
+def _home_assistant_in(configs: dict[str, ServerConfig]) -> tuple[str, str]:
+    """Home Assistant's address and token file, from the tool server called
+    `home-assistant` if there is one with a token in a file. So the one
+    section deploy/setup.sh writes is enough for reminders to be spoken, and
+    HA_URL is only for a Home Assistant that is not also a tool server."""
+    config = configs.get("home-assistant")
+    if config is None or not config.url or not config.token_file:
+        return "", ""
+    try:
+        address = httpx.URL(config.url.strip())
+    except httpx.InvalidURL:
+        return "", ""
+    if address.scheme not in ("http", "https") or not address.host:
+        return "", ""
+    return str(address.copy_with(path="/", query=None, fragment=None)).rstrip("/"), (
+        config.token_file
+    )
 
 
 def _error(status: int, code: str, message: str) -> JSONResponse:

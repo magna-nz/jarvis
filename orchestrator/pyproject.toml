@@ -15,6 +15,7 @@ dependencies = [
 [project.scripts]
 jarvis-orchestrator = "jarvis_orchestrator.__main__:main"
 jarvis = "jarvis_orchestrator.cli:run"
+jarvis-tool-reminders = "jarvis_orchestrator.reminder_tools:main"
 
 [dependency-groups]
 dev = [

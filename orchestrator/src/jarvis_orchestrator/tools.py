@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import re
+import sys
 import tomllib
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
@@ -629,7 +630,7 @@ class ToolServer:
         config = self._config
         assert config is not None and config.command is not None
         return StdioServerParameters(
-            command=config.command.strip(),
+            command=_beside_us(config.command.strip()),
             args=config.args,
             # Not the orchestrator's whole environment, which holds its own
             # keys and other servers' tokens: only the few variables a
@@ -766,6 +767,16 @@ class ToolServer:
 
 # Far longer than any token, far shorter than a file opened by mistake.
 _MAX_TOKEN_FILE_BYTES = 8192
+
+
+def _beside_us(command: str) -> str:
+    """A bare command name that is installed beside this program is run from
+    there. The orchestrator's own tool servers are, and are then found
+    however the orchestrator was started, on the PATH or not."""
+    if "/" in command or "\\" in command:
+        return command
+    ours = Path(sys.executable).parent / command
+    return str(ours) if ours.is_file() and os.access(ours, os.X_OK) else command
 
 
 def _token_from(path: str) -> str:

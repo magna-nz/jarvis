@@ -191,6 +191,10 @@ grep -q '"intent__HassTurnOff",' "$TOOLS_FILE" && [ "$(grep -c '^    "' "$TOOLS_
 lacks_secret "the token is not in the output" "$(cat "$HA_TOKEN_FILE")"
 grep -q '^\[servers\.home-assistant\]' "$TOOLS_FILE" && ok "the orchestrator's tool list was written" \
   || die "tools.toml was not written"
+grep -q '^\[servers\.reminders\]' "$TOOLS_FILE" \
+  && grep -qF "JARVIS_URL = \"http://127.0.0.1:$ORCHESTRATOR_PORT\"" "$TOOLS_FILE" \
+  && ok "the reminders tool is in it, calling back on the test's port" \
+  || die "tools.toml does not have the reminders tool"
 grep -qF "/api/mcp/assist" "$TOOLS_FILE" && ok "it uses only the part of the tool server for exposed devices" \
   || die "tools.toml does not point at the Assist tools"
 has "the run's login was revoked" "this run's login was revoked"
@@ -397,6 +401,39 @@ asked_until light.bed_light off --room Bedroom "Turn off the lamp" \
 [ "$(light light.kitchen_lights)" = on ] && ok "and only that one" || die "the kitchen lights were switched off too"
 out=$(cat "$orchestrator_log")
 has "the orchestrator's log shows Home Assistant's tool doing it" '"name": "home_assistant__intent_HassTurnOff", "ms": '
+
+step "A reminder through the orchestrator to Home Assistant"
+curl -s -m 2 "http://$ORCHESTRATOR_HOST:$ORCHESTRATOR_PORT/healthz" | grep -q '"reminders": *"connected"' \
+  && ok "the reminders tool server is running" \
+  || { out=$(tail -n 20 "$orchestrator_log"); die "the reminders tool server is not connected"; }
+has "reminders are delivered through Home Assistant" "reminders through Home Assistant"
+reminders() { curl -s -m 5 "http://$ORCHESTRATOR_HOST:$ORCHESTRATOR_PORT/v1/reminders?state=$1"; }
+# A real model is answering, so it is given three goes to set one.
+set_one=no
+for i in 1 2 3; do
+  out=$(jarvis_ask --room Kitchen "Remind me in one minute to check the oven" 2>&1 || true)
+  if reminders pending | grep -qi 'oven'; then set_one=yes; break; fi
+done
+[ "$set_one" = yes ] && ok "a typed request set a reminder" || die "no reminder was set"
+reminders pending | grep -q '"room": *"Kitchen"' && ok "it carries the room it was asked from" \
+  || { out=$(reminders pending); die "the reminder has no room"; }
+# It is kept in a file, so the orchestrator can be stopped while it waits.
+stop_orchestrator
+start_orchestrator && ok "the orchestrator was restarted with the reminder waiting" \
+  || { out=$(cat "$orchestrator_log"); die "the orchestrator did not start again"; }
+reminders pending | grep -qi 'oven' && ok "the reminder is still there after the restart" \
+  || { out=$(reminders all); die "the reminder did not survive the restart"; }
+delivered=no
+for i in $(seq 1 100); do
+  if grep -q ' reminder {.*"state": "delivered", "how": "notified"' "$orchestrator_log"; then delivered=yes; break; fi
+  sleep 1
+done
+[ "$delivered" = yes ] && ok "it fired, and Home Assistant took it as a notification" \
+  || { out=$(tail -n 20 "$orchestrator_log"); die "the reminder was not delivered through Home Assistant"; }
+reminders pending | grep -qi 'oven' && die "the reminder is still waiting after it fired"
+ok "and it is no longer waiting"
+out=$(cat "$orchestrator_log")
+lacks "what the reminder said is not in the orchestrator's log" "check the oven"
 lacks_secret "the token is not in the orchestrator's log" "$(cat "$HA_TOKEN_FILE")"
 
 step "With the orchestrator stopped"

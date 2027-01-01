@@ -208,7 +208,7 @@ Initial tool servers:
 |---|---|---|
 | `home-assistant` | Device control and state | Home Assistant's MCP Server integration. Connected |
 | `music` | Play, pause, skip, volume, by room | Built; calls Music Assistant through Home Assistant |
-| `reminders` | Create, list and cancel reminders | Built; uses the orchestrator's scheduler |
+| `reminders` | Create, list and cancel reminders | Built: `jarvis-tool-reminders`, part of the orchestrator's package. It calls the interface in 5.5 |
 
 ### 5.4 Orchestrator to a room
 
@@ -224,8 +224,10 @@ was typed), or the announcement fails, it is shown as a notification in Home
 Assistant instead. The orchestrator first asks Home Assistant for the puck's
 state, because an announcement for a puck that is switched off or gone is
 answered as done, having said nothing. The orchestrator reaches Home Assistant at `HA_URL` with
-the token in `HA_TOKEN_FILE`; with no `HA_URL`, a reminder that fires is only
-written to the log. Built and tested against a stand-in for Home Assistant;
+the token in `HA_TOKEN_FILE`. With no `HA_URL` it uses the address and token
+file of the `home-assistant` tool server, so the tool list `deploy/setup.sh`
+writes is enough. With neither, a reminder that fires is only written to the
+log. Built and tested against a stand-in for Home Assistant;
 not yet heard on a puck.
 
 ### 5.5 Reminders over HTTP
@@ -284,7 +286,21 @@ restart. Stored on disk, fired through the announce path in 5.4.
   recorded as delivered.
 - Reminders due together are delivered one after another. After a long time
   off with very many due, the last may pass the hour and be missed.
-- Understanding "at six" is the `reminders` tool server's job, not built yet.
+- **Understanding "at six".** The LLM is not asked to do arithmetic with
+  dates. It passes the time and the day as they were said, and the
+  `reminders` tool server works out the moment and says it back, so a wrong
+  one is heard. A time with no am or pm is the next time the clock shows it:
+  "at six" said at 2 PM is 6 PM today, said at 8 PM it is 6 AM tomorrow. On
+  another day it is the one in waking hours: one to six is the afternoon,
+  seven to eleven the morning. A day with no time is 9 AM. No time at all
+  sets nothing, and Jarvis asks.
+- Two habits of a small model are allowed for, both measured: it names
+  today's weekday when no day was said, so today's name is read as no day;
+  and given no time it passes the time it is now, so a time within a minute
+  of now is refused as no time.
+- The reminder's room is the request's, filled in as for any tool (5.3). Its
+  puck is the one last heard from in that room: the orchestrator remembers
+  the `satellite_id` of each room's latest request.
 
 ### 6.4 Device control
 

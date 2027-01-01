@@ -256,3 +256,42 @@ def test_the_service_answers_while_a_reminder_is_being_spoken(settings, home_ass
         assert time.monotonic() - started < 1
         # Still being spoken: not yet recorded as delivered.
         assert [r["id"] for r in http.get("/v1/reminders").json()["reminders"]] == [slow["id"]]
+
+
+def test_home_assistant_is_found_in_the_tool_servers_when_no_address_is_set(
+    tmp_path, home_assistant
+):
+    """What deploy/setup.sh writes for Home Assistant's tools is enough."""
+    fake, url = home_assistant
+    token = tmp_path / "ha-token"
+    token.write_text(TOKEN)
+    tools = tmp_path / "tools.toml"
+    tools.write_text(
+        f'[servers.home-assistant]\nurl = "{url}/api/mcp/assist"\ntoken_file = "{token}"\n'
+    )
+    settings = Settings(
+        _env_file=None,
+        llm_base_url="http://127.0.0.1:9/v1",
+        reminders_file=str(tmp_path / "reminders.db"),
+        tools_config=str(tools),
+        tool_connect_timeout_seconds=1,
+    )
+    with running(settings) as http:
+        remind(http, "ring Mum", 0.2)
+        assert [action for action, _ in fake.wait_for_calls(1)] == [
+            "persistent_notification.create"
+        ]
+
+
+def test_an_address_that_is_set_wins_over_the_tool_servers(tmp_path, settings, home_assistant):
+    fake, _ = home_assistant
+    tools = tmp_path / "tools.toml"
+    tools.write_text(
+        '[servers.home-assistant]\nurl = "http://127.0.0.1:9/api/mcp"\n'
+        f'token_file = "{tmp_path / "ha-token"}"\n'
+    )
+    with running(
+        settings.model_copy(update={"tools_config": str(tools), "tool_connect_timeout_seconds": 1})
+    ) as http:
+        remind(http, "ring Mum", 0.2)
+        assert len(fake.wait_for_calls(1)) == 1

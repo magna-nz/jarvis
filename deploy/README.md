@@ -72,8 +72,11 @@ Jarvis switches devices:
   works and replaces one that does not. You can see and remove it in Home
   Assistant under your profile's Security tab; it lasts ten years.
 - If there is no `orchestrator/tools.toml`, it writes one that connects the
-  orchestrator to those tools. One that exists is never changed: the log says
-  what to add. Restart the orchestrator to pick the file up.
+  orchestrator to those tools and to its own reminders tool. One that exists
+  is never changed: the log says what to add. Restart the orchestrator to
+  pick the file up.
+- The same address and token are what the orchestrator uses to deliver a
+  reminder: spoken on a puck, or shown as a notification in Home Assistant.
 
 The token lets its holder control the devices exposed to Assist as you. With
 `USE_ORCHESTRATOR=no` none of this is done.
