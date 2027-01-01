@@ -349,22 +349,47 @@ async def test_closing_is_safe_twice_and_before_starting():
     assert box.specs() == []
 
 
-def test_a_tool_server_installed_beside_the_orchestrator_is_run_from_there(tmp_path, monkeypatch):
+def test_our_own_tool_server_is_run_from_beside_the_orchestrator(tmp_path, monkeypatch):
     import sys
 
     from jarvis_orchestrator.tools import _beside_us
 
-    python = tmp_path / "bin" / "python"
-    python.parent.mkdir()
-    python.write_text("")
-    ours = tmp_path / "bin" / "jarvis-tool-reminders"
-    ours.write_text("#!/bin/sh\n")
-    ours.chmod(0o755)
-    (tmp_path / "bin" / "not-a-program").write_text("")
-    monkeypatch.setattr(sys, "executable", str(python))
-    assert _beside_us("jarvis-tool-reminders") == str(ours)
-    # Anything else is left for the PATH, or is already a path.
-    assert _beside_us("uv") == "uv"
-    assert _beside_us("not-a-program") == "not-a-program"
-    assert _beside_us("./jarvis-tool-reminders") == "./jarvis-tool-reminders"
-    assert _beside_us("/usr/bin/jarvis-tool-reminders") == "/usr/bin/jarvis-tool-reminders"
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    for name in ("python", "jarvis-tool-reminders", "uv", "jarvis-tool-unreadable"):
+        (bin_ / name).write_text("#!/bin/sh\n")
+        (bin_ / name).chmod(0o755)
+    (bin_ / "jarvis-tool-unreadable").chmod(0o644)
+    monkeypatch.setattr(sys, "executable", str(bin_ / "python"))
+    assert _beside_us("jarvis-tool-reminders") == str(bin_ / "jarvis-tool-reminders")
+    # Every other command is exactly what the file says, as it always was:
+    # a server that names "python" gets the one on its own PATH, not ours.
+    for command in [
+        "python",
+        "uv",
+        "jarvis-tool-missing",
+        "jarvis-tool-unreadable",
+        "./jarvis-tool-reminders",
+        "/usr/bin/jarvis-tool-reminders",
+        "jarvis-tool-../python",
+    ]:
+        assert _beside_us(command) == command
+
+
+def test_a_server_started_as_a_process_is_told_what_the_orchestrator_gives_it():
+    from jarvis_orchestrator.tools import ServerConfig, ToolServer
+
+    def env_of(config_env: dict[str, str]) -> dict[str, str]:
+        server = ToolServer(
+            "demo",
+            ServerConfig(command="demo", env=config_env),
+            call_timeout_seconds=1,
+            connect_timeout_seconds=1,
+            retry_seconds=1,
+            own_env={"JARVIS_URL": "http://127.0.0.1:9000"},
+        )
+        return server._stdio_parameters().env
+
+    assert env_of({})["JARVIS_URL"] == "http://127.0.0.1:9000"
+    # Its own section of the file has the last word.
+    assert env_of({"JARVIS_URL": "http://elsewhere:1"})["JARVIS_URL"] == "http://elsewhere:1"

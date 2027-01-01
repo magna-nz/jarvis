@@ -133,11 +133,12 @@ def test_half_past_eight_tonight(jarvis):
 
 
 def test_a_day_of_the_week(jarvis):
-    reply = ask(jarvis, "Remind me on Saturday at 10am to water the plants.")["reply"]
+    # Three days on, whatever today is: today's own name means today.
+    target = datetime.now() + timedelta(days=3)
+    name = target.strftime("%A")
+    reply = ask(jarvis, f"Remind me on {name} at 10am to water the plants.")["reply"]
     made = the_one(jarvis, reply)
-    assert due(made).strftime("%A") == "Saturday", (reply, made)
-    assert (due(made).hour, due(made).minute) == (10, 0), (reply, made)
-    assert timedelta(0) < due(made) - datetime.now() <= timedelta(days=7), made
+    assert due(made) == datetime(target.year, target.month, target.day, 10, 0), (reply, made)
 
 
 def test_reminders_are_listed_and_one_is_cancelled(jarvis):

@@ -436,9 +436,13 @@ class ToolServer:
         ping_seconds: float | None = None,
         close_seconds: float = 10.0,
         target: Any = None,
+        own_env: dict[str, str] | None = None,
     ) -> None:
         self.name = name
         self._config = config
+        # Given to a server started as a process, under what its own section
+        # of the file gives it.
+        self._own_env = dict(own_env or {})
         self._only = frozenset(config.only) if config is not None and config.only else None
         # Names in 'only' the server turned out not to have, already warned of.
         self._missing_warned: frozenset[str] = frozenset()
@@ -635,7 +639,7 @@ class ToolServer:
             # Not the orchestrator's whole environment, which holds its own
             # keys and other servers' tokens: only the few variables a
             # program needs to start, plus what the file gives this server.
-            env={**get_default_environment(), **config.env},
+            env={**get_default_environment(), **self._own_env, **config.env},
             cwd=config.cwd,
         )
 
@@ -770,10 +774,11 @@ _MAX_TOKEN_FILE_BYTES = 8192
 
 
 def _beside_us(command: str) -> str:
-    """A bare command name that is installed beside this program is run from
-    there. The orchestrator's own tool servers are, and are then found
-    however the orchestrator was started, on the PATH or not."""
-    if "/" in command or "\\" in command:
+    """One of the orchestrator's own tool servers, named bare, is run from
+    where it is installed beside this program, so it is found however the
+    orchestrator was started, on the PATH or not. Every other command is
+    left exactly as the file gives it."""
+    if not re.fullmatch(r"jarvis-tool-[a-z0-9-]+", command):
         return command
     ours = Path(sys.executable).parent / command
     return str(ours) if ours.is_file() and os.access(ours, os.X_OK) else command
@@ -854,6 +859,7 @@ class Toolbox:
         connect_timeout_seconds: float,
         retry_seconds: float,
         max_result_chars: int,
+        own_env: dict[str, str] | None = None,
     ) -> "Toolbox":
         servers = [
             ToolServer(
@@ -862,6 +868,7 @@ class Toolbox:
                 call_timeout_seconds=call_timeout_seconds,
                 connect_timeout_seconds=connect_timeout_seconds,
                 retry_seconds=retry_seconds,
+                own_env=own_env,
             )
             for name, config in configs.items()
         ]

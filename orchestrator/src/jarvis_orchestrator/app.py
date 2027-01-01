@@ -2,6 +2,8 @@
 
 import asyncio
 import logging
+import os
+import re
 import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -147,6 +149,8 @@ class RemindersResponse(BaseModel):
     reminders: list[ReminderResponse]
 
 
+# What Home Assistant calls a puck.
+_PUCK = re.compile(r"assist_satellite\.[a-z0-9_]{1,200}\Z")
 # Rooms whose puck is remembered; far more than a house has.
 _MAX_ROOMS = 200
 
@@ -181,6 +185,7 @@ def create_app(
                 ha_url, ha_token_file = _home_assistant_in(configs)
             toolbox = Toolbox.from_configs(
                 configs,
+                own_env=_for_our_tool_servers(settings),
                 call_timeout_seconds=settings.tool_timeout_seconds,
                 connect_timeout_seconds=settings.tool_connect_timeout_seconds,
                 retry_seconds=settings.tool_retry_seconds,
@@ -305,7 +310,7 @@ def create_app(
                 422, "text_too_long", f"text is longer than {settings.max_text_length} characters"
             )
         orchestrator: Orchestrator = request.app.state.orchestrator
-        if body.room and body.satellite_id:
+        if body.room and body.satellite_id and _PUCK.match(body.satellite_id):
             # Where to speak in that room later: a tool is told the room, not
             # the puck, so a reminder made in this turn finds its puck here.
             pucks.pop(body.room, None)
@@ -395,15 +400,36 @@ def _home_assistant_in(configs: dict[str, ServerConfig]) -> tuple[str, str]:
     config = configs.get("home-assistant")
     if config is None or not config.url or not config.token_file:
         return "", ""
+    # Its tool server is at <address>/api/mcp..., so the address is what
+    # comes before that, whatever path Home Assistant is served under.
+    base, found, _ = config.url.strip().partition("/api/mcp")
     try:
-        address = httpx.URL(config.url.strip())
-    except httpx.InvalidURL:
+        address = httpx.URL(base)
+        usable = found and address.scheme in ("http", "https") and address.host
+        usable = usable and not address.query and not address.fragment
+    except Exception:  # whatever an odd address raises: it is just not used
+        usable = False
+    if not usable:
+        log.warning("the home-assistant tool server's address is not one reminders can use")
         return "", ""
-    if address.scheme not in ("http", "https") or not address.host:
-        return "", ""
-    return str(address.copy_with(path="/", query=None, fragment=None)).rstrip("/"), (
-        config.token_file
-    )
+    return base.rstrip("/"), config.token_file
+
+
+def _for_our_tool_servers(settings: Settings) -> dict[str, str]:
+    """What a tool server started as a process is told: where to call the
+    orchestrator back, and the time zone it keeps, so the two agree on what
+    "six" means."""
+    host = settings.orchestrator_host.strip()
+    if host in ("0.0.0.0", "", "*"):
+        host = "127.0.0.1"
+    elif host == "::":
+        host = "::1"
+    if ":" in host:
+        host = f"[{host}]"
+    env = {"JARVIS_URL": f"http://{host}:{settings.orchestrator_port}"}
+    if os.environ.get("TZ"):
+        env["TZ"] = os.environ["TZ"]
+    return env
 
 
 def _error(status: int, code: str, message: str) -> JSONResponse:

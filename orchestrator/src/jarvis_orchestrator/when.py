@@ -43,26 +43,47 @@ def resolve(
 ) -> datetime:
     """The moment meant, on the same local clock as `now`: both are times
     with no zone. The caller turns the answer into an instant, which is
-    where a clock change between now and then is accounted for."""
+    where a clock change between now and then is accounted for.
+
+    Whatever it is given, it raises nothing but WhenError."""
+    try:
+        return _resolve(now, time_said, day_said, in_minutes)
+    except WhenError:
+        raise
+    except (ValueError, OverflowError, TypeError, AttributeError):
+        raise WhenError("That is not a time that can be used.") from None
+
+
+def minutes_from_now(in_minutes: object) -> int:
+    """Checks a number of minutes from now, which is not a time on the clock:
+    the caller adds it to the instant, so a clock change does not alter it."""
+    if isinstance(in_minutes, bool) or not isinstance(in_minutes, int):
+        raise WhenError("That is not a number of minutes from now that can be used.")
+    if not 1 <= in_minutes <= MAX_MINUTES:
+        raise WhenError("That is not a number of minutes from now that can be used.")
+    return in_minutes
+
+
+def _resolve(now: datetime, time_said: str, day_said: str, in_minutes: int) -> datetime:
+    if not isinstance(time_said, str) or not isinstance(day_said, str):
+        raise WhenError("That is not a time that can be used.")
     time_said, day_said = time_said.strip(), day_said.strip()
     if in_minutes:
         if time_said or day_said:
             raise WhenError("Give either a time or a number of minutes from now, not both.")
-        if not 1 <= in_minutes <= MAX_MINUTES:
-            raise WhenError("That is not a number of minutes from now that can be used.")
-        return now + timedelta(minutes=in_minutes)
+        return now + timedelta(minutes=minutes_from_now(in_minutes))
     if not time_said and not day_said:
         raise WhenError(
             "No reminder was set, because a reminder needs a time. Ask them what time they want it."
         )
 
-    day, pm_from_day = _day(day_said, now)
+    day, half_of_day = _day(day_said, now)
     if day == now.date() and _is_weekday(day_said):
         # A small model names today when the person named no day at all, so
         # today's name is read as no day: the next time the clock shows it.
         day = None
     if not time_said:
-        if day is None or day == now.date():
+        if day is None or day == now.date() or half_of_day == "pm":
             raise WhenError(
                 "No reminder was set, because a reminder needs a time. "
                 "Ask them what time they want it."
@@ -70,7 +91,7 @@ def resolve(
         hour, minute, half = DEFAULT_HOUR, 0, "am"
     else:
         hour, minute, half = _time(time_said)
-        if day is None and _is_the_time_now(hour, minute, now):
+        if day is None and _is_the_time_now(hour, minute, half, now):
             # Measured: asked to "remind me to ring Mum", with no time, a
             # small model passes the time it is now, copied from its prompt.
             # Nobody asks to be reminded at the minute they are speaking.
@@ -78,8 +99,9 @@ def resolve(
                 "No reminder was set, because the person gave no time. "
                 "Ask them what time they want it."
             )
-    if half is None and pm_from_day and 1 <= hour <= 12:
-        half = "pm"
+    if half is None and half_of_day and 1 <= hour <= 12:
+        # "Tomorrow morning at six", "tonight at nine".
+        half = half_of_day
 
     if half is not None:
         # The hour on a twenty-four hour clock is known.
@@ -121,9 +143,17 @@ def _on_24_hour_clock(hour: int, half: str) -> int:
 def _time(said: str) -> tuple[int, int, str | None]:
     """The hour, the minute, and "am", "pm", "24" (the hour is already on a
     twenty-four hour clock) or None when one to twelve could be either."""
-    text = re.sub(r"[.,]", "", said.lower())
-    text = re.sub(r"\b(at|around|about|o'?clock|sharp)\b", " ", text)
-    text = " ".join(text.replace("-", " ").split())
+    bad = WhenError(
+        f"{said[:40]!r} is not a time that can be used. Give it like 6, 6:30, 6pm or 18:30."
+    )
+    text = said.lower().strip()
+    if not text.isascii() or len(text) > 40:
+        raise bad
+    # "6.30" is half past six; other full stops are the ones in "p.m.".
+    text = re.sub(r"(?<=\d)\.(?=\d\d\b)", ":", text)
+    text = re.sub(r"(?<=[a-z])\.", "", text).replace(",", " ")
+    text = " ".join(re.sub(r"(?<=[a-z])-(?=[a-z])", " ", text).split())
+    # Which half of the day, before "at" is taken out of "at night".
     half = None
     for words, which in ((_AM, "am"), (_PM, "pm")):
         for phrase in words:
@@ -131,66 +161,80 @@ def _time(said: str) -> tuple[int, int, str | None]:
             if match and half is None:
                 half = which
                 text = text[: match.start()].strip()
+    text = " ".join(re.sub(r"\b(at|around|about|o'?clock|sharp)\b", " ", text).split())
     if text in ("noon", "midday", "12 noon"):
+        if half == "am":
+            raise bad
         return 12, 0, "pm"
     if text == "midnight":
+        if half == "pm":
+            raise bad
         return 0, 0, "24"
 
     hour = minute = None
     if match := re.fullmatch(r"(\d{1,2})(?:[: ]?(\d{2}))?", text):
         hour, minute = int(match[1]), int(match[2] or 0)
-    elif match := re.fullmatch(r"(half|quarter) past (\w+)", text):
+    elif match := re.fullmatch(r"(half|quarter) past ([a-z0-9]+)", text):
         hour, minute = _hour_word(match[2]), 30 if match[1] == "half" else 15
-    elif match := re.fullmatch(r"quarter to (\w+)", text):
-        hour = _hour_word(match[1])
-        hour, minute = (None if hour is None else (hour - 2) % 12 + 1), 45
-    elif match := re.fullmatch(r"(\w+)(?: (.+))?", text):
+    elif match := re.fullmatch(r"quarter to ([a-z0-9]+)", text):
+        named = _hour_word(match[1])
+        if named is not None:
+            hour, minute = (named - 2) % 12 + 1, 45
+            if named == 12 and half is not None:
+                # A quarter to noon is in the morning, a quarter to midnight at night.
+                half = "am" if half == "pm" else "pm"
+    elif match := re.fullmatch(r"([a-z0-9]+)(?: ([a-z ]+))?", text):
         hour = _hour_word(match[1])
         minute = 0 if match[2] is None else _MINUTES.get(match[2])
     if hour is None or minute is None or hour > 23 or minute > 59:
-        raise WhenError(
-            f"{said!r} is not a time that can be used. Give it like 6, 6:30, 6pm or 18:30."
-        )
+        raise bad
     if hour == 0 or hour > 12:
         if half == "am" or (half == "pm" and hour == 0):
-            raise WhenError(f"{said!r} is not a time that can be used.")
+            raise bad
         return hour, minute, "24"
     return hour, minute, half
 
 
 def _hour_word(word: str) -> int | None:
-    if word.isdigit():
-        return int(word) if 1 <= int(word) <= 12 else None
+    if word.isascii() and word.isdigit():
+        return int(word) if len(word) <= 2 and 1 <= int(word) <= 12 else None
     return _NUMBERS.get(word)
 
 
-def _is_the_time_now(hour: int, minute: int, now: datetime) -> bool:
-    apart = abs((hour % 12) * 60 + minute - ((now.hour % 12) * 60 + now.minute))
-    return min(apart, 720 - apart) <= 1
+def _is_the_time_now(hour: int, minute: int, half: str | None, now: datetime) -> bool:
+    if half is None:
+        # One to twelve, either half of the day: compared on a twelve-hour clock.
+        apart = abs((hour % 12) * 60 + minute - ((now.hour % 12) * 60 + now.minute))
+        return min(apart, 720 - apart) <= 1
+    apart = abs(_on_24_hour_clock(hour, half) * 60 + minute - (now.hour * 60 + now.minute))
+    return min(apart, 1440 - apart) <= 1
 
 
 def _is_weekday(said: str) -> bool:
     return re.sub(r"^(on|this|next) ", "", said.strip().lower()) in _DAYS
 
 
-def _day(said: str, now: datetime) -> tuple[date | None, bool]:
-    """The day meant, or None when none was said; and whether the word for it
-    also says it is after noon ("tonight")."""
+def _day(said: str, now: datetime) -> tuple[date | None, str | None]:
+    """The day meant, or None when none was said; and "am" or "pm" when the
+    words for it also say which half of the day ("tonight", "tomorrow morning")."""
+    if len(said) > 40:
+        raise WhenError("That is not a day that can be used.")
     text = " ".join(re.sub(r"[.,]", "", said.lower()).split())
     text = re.sub(r"^(on|this|next) ", "", text)
     today = now.date()
     if not text:
-        return None, False
-    if text in ("today", "now"):
-        return today, False
-    if text in ("tonight", "evening", "afternoon"):
-        return today, True
-    if text in ("tomorrow", "tomorrow morning"):
-        return today + timedelta(days=1), False
-    if text in ("tomorrow night", "tomorrow evening", "tomorrow afternoon"):
-        return today + timedelta(days=1), True
+        return None, None
+    half = None
+    if match := re.fullmatch(r"(.*?) ?\b(morning|afternoon|evening|night)", text):
+        text, half = match[1], "am" if match[2] == "morning" else "pm"
+    if text == "tonight":
+        text, half = "today", "pm"
+    if text in ("", "today", "now"):
+        return today, half
+    if text == "tomorrow":
+        return today + timedelta(days=1), half
     if text in _DAYS:
-        return today + timedelta(days=(_DAYS.index(text) - today.weekday()) % 7), False
+        return today + timedelta(days=(_DAYS.index(text) - today.weekday()) % 7), half
     try:
         day = date.fromisoformat(text)
     except ValueError:
@@ -200,4 +244,4 @@ def _day(said: str, now: datetime) -> tuple[date | None, bool]:
         ) from None
     if day < today:
         raise WhenError("That day has already passed.")
-    return day, False
+    return day, half

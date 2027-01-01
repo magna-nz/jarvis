@@ -12,14 +12,16 @@ moment. Every answer says the time back in words, so a wrong one is heard.
 import os
 import re
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
+from typing import Annotated
 
 import httpx
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from pydantic import Field
 
 from .reminders import clock_time
-from .when import WhenError, resolve
+from .when import WhenError, minutes_from_now, resolve
 
 DEFAULT_URL = "http://127.0.0.1:8700"
 # Missed reminders are mentioned when listing for this long.
@@ -63,38 +65,60 @@ def build_server(
         except httpx.HTTPError:
             raise ToolError("the reminders could not be reached") from None
 
-    async def waiting() -> list[dict]:
-        response = await orchestrator("GET", "/v1/reminders")
-        if response.status_code != 200:
+    async def listed(state: str) -> list[dict]:
+        response = await orchestrator("GET", "/v1/reminders", params={"state": state})
+        try:
+            found = response.json()["reminders"] if response.status_code == 200 else None
+        except (ValueError, KeyError, TypeError):
+            found = None
+        if not isinstance(found, list):
             raise ToolError("the reminders could not be read")
-        return response.json()["reminders"]
+        return found
+
+    def at(reminder: dict) -> str:
+        try:
+            due = datetime.fromisoformat(reminder["due"]).timestamp()
+        except (KeyError, TypeError, ValueError):
+            raise ToolError("the reminders could not be read") from None
+        return clock_time(due, now().timestamp())
 
     def said(reminder: dict) -> str:
-        due = datetime.fromisoformat(reminder["due"]).timestamp()
-        return f"{reminder['text']}, at {clock_time(due, now().timestamp())}"
+        return f"{reminder.get('text', '')}, at {at(reminder)}"
 
     @server.tool(description=CREATE)
     async def create(
-        text: str, time: str = "", day: str = "", in_minutes: int = 0, room: str = ""
+        text: str,
+        time: str = "",
+        day: str = "",
+        # Strict: "true" is not one minute.
+        in_minutes: Annotated[int, Field(strict=True)] = 0,
+        room: str = "",
     ) -> str:
         try:
             moment = resolve(now(), time_said=time, day_said=day, in_minutes=in_minutes)
+            if in_minutes:
+                # So long from this instant, whatever the clock does meanwhile.
+                due = now().astimezone() + timedelta(minutes=minutes_from_now(in_minutes))
+            else:
+                due = moment.astimezone()
         except WhenError as error:
             raise ToolError(str(error)) from None
-        body = {"text": _what(text), "due": moment.astimezone().isoformat()}
+        body = {"text": _what(text), "due": due.isoformat()}
         if room:
             body["room"] = room
         response = await orchestrator("POST", "/v1/reminders", json=body)
         if response.status_code == 422:
             raise ToolError(_message(response, "the reminder could not be set"))
-        if response.status_code != 201:
-            raise ToolError("the reminder could not be set")
-        made = response.json()
-        return f"Reminder set for {said(made).split(', at ', 1)[1]}: {made['text']}."
+        try:
+            made = response.json() if response.status_code == 201 else None
+            words = made["text"]
+        except (ValueError, KeyError, TypeError):
+            raise ToolError("the reminder could not be set") from None
+        return f"Reminder set for {at(made)}: {words}."
 
     @server.tool(name="list", description=LIST)
     async def list_reminders() -> str:
-        reminders = await waiting()
+        reminders = await listed("pending")
         parts = []
         if not reminders:
             parts.append("No reminders are waiting.")
@@ -103,49 +127,48 @@ def build_server(
             shown = "; ".join(said(r) for r in reminders[:_LIST_AT_MOST])
             more = len(reminders) - _LIST_AT_MOST
             parts.append(f"{count} waiting: {shown}{f'; and {more} more' if more > 0 else ''}.")
-        response = await orchestrator("GET", "/v1/reminders", params={"state": "missed"})
-        if response.status_code == 200:
-            since = now().timestamp() - _MENTION_MISSED_SECONDS
-            missed = [
-                r
-                for r in response.json()["reminders"]
-                if datetime.fromisoformat(r["due"]).timestamp() >= since
-            ]
-            if missed:
-                parts.append(
-                    "Missed while Jarvis was off: "
-                    + "; ".join(said(r) for r in missed[-_LIST_AT_MOST:])
-                    + "."
-                )
+        since = now().timestamp() - _MENTION_MISSED_SECONDS
+        missed = [
+            r
+            for r in await listed("missed")
+            if datetime.fromisoformat(r["due"]).timestamp() >= since
+        ]
+        if missed:
+            parts.append(
+                "Missed while Jarvis was off: "
+                + "; ".join(said(r) for r in missed[-_LIST_AT_MOST:])
+                + "."
+            )
         return " ".join(parts)
 
     @server.tool(description=CANCEL)
     async def cancel(about: str) -> str:
-        reminders = await waiting()
+        reminders = await listed("pending")
         if not reminders:
             raise ToolError("no reminders are waiting, so there is nothing to cancel")
-        wanted = _words(about)
-        if wanted <= {"all", "every", "everything", "reminders", "reminder", "them"} and wanted:
+        if _means_all(about):
             chosen = reminders
         else:
-            chosen = [r for r in reminders if wanted and wanted <= _words(r["text"])]
-            if not chosen:
-                # Not every word: the one that shares the most, if only one does.
-                scores = [(len(wanted & _words(r["text"])), r) for r in reminders]
-                best = max(score for score, _ in scores)
-                chosen = [r for score, r in scores if score == best and best > 0]
+            wanted = _words(about)
+            chosen = [r for r in reminders if wanted and _all_in(wanted, _words(r.get("text", "")))]
             if len(chosen) != 1:
-                listed = "; ".join(said(r) for r in reminders[:_LIST_AT_MOST])
+                # Unclear which: nothing is cancelled.
+                listing = "; ".join(said(r) for r in reminders[:_LIST_AT_MOST])
                 problem = "more than one reminder matches" if chosen else "no reminder matches"
-                raise ToolError(f"{problem} {about!r}. Waiting: {listed}")
-        cancelled = []
+                raise ToolError(
+                    f"nothing was cancelled, because {problem} {about[:60]!r}. Waiting: {listing}"
+                )
+        cancelled, failed = [], 0
         for reminder in chosen:
             response = await orchestrator("DELETE", f"/v1/reminders/{int(reminder['id'])}")
             if response.status_code == 200:
                 cancelled.append(reminder)
+            else:
+                failed += 1
         if not cancelled:
             raise ToolError("the reminder could not be cancelled")
-        return "Cancelled: " + "; ".join(said(r) for r in cancelled) + "."
+        done = "Cancelled: " + "; ".join(said(r) for r in cancelled) + "."
+        return done if not failed else f"{done} But {failed} could not be cancelled."
 
     return server
 
@@ -156,6 +179,25 @@ _FILLER = {"the", "a", "an", "to", "my", "me", "for", "about", "one", "that", "r
 def _words(text: str) -> set[str]:
     words = set(re.findall(r"[^\W_]+", text.lower()))
     return words - _FILLER or words
+
+
+def _means_all(about: str) -> bool:
+    """Only when it says so: "all", "every one", "all of my reminders"."""
+    words = set(re.findall(r"[^\W_]+", about.lower()))
+    return bool(words & {"all", "every", "everything"}) and words <= _FILLER | {
+        "all", "every", "everything", "reminders", "them", "ones",
+    }  # fmt: skip
+
+
+def _all_in(wanted: set[str], words: set[str]) -> bool:
+    """Every word asked for is in the reminder: the same word, or the same
+    word with another ending ("feeding" for "feed")."""
+    return all(any(_same_word(want, word) for word in words) for want in wanted)
+
+
+def _same_word(a: str, b: str) -> bool:
+    short, long = sorted((a, b), key=len)
+    return a == b or (len(short) >= 4 and long.startswith(short))
 
 
 def _what(text: str) -> str:

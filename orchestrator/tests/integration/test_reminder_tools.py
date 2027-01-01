@@ -7,7 +7,6 @@ the room and the puck of the request.
 """
 
 import json
-import sys
 import time
 from collections.abc import Iterator
 from datetime import datetime, timedelta
@@ -87,6 +86,17 @@ async def test_at_six_is_the_next_six(tools, service):
     assert (due(made).hour % 12, due(made).minute) == (6, 0)
 
 
+async def test_words_with_a_comma_are_said_back_whole(tools):
+    text, _ = await call(tools, "create", text="visit Bob, at home", time="6pm", day="tomorrow")
+    assert text == "Reminder set for 6 PM tomorrow: visit Bob, at home."
+
+
+async def test_true_is_not_a_number_of_minutes(tools, service):
+    text, failed = await call(tools, "create", text="ring Mum", in_minutes=True)
+    assert failed
+    assert reminders(service) == []
+
+
 async def test_the_room_is_kept_and_the_words_are_tidied(tools, service):
     await call(tools, "create", text="Remind me to ring Mum", in_minutes=5, room="Kitchen")
     (made,) = reminders(service)
@@ -143,15 +153,27 @@ async def test_cancelling_what_is_not_clear_changes_nothing(tools, service):
     await call(tools, "create", text="ring the dentist", time="9am", day="tomorrow")
     text, failed = await call(tools, "cancel", about="ring")
     assert failed and "more than one reminder matches" in text and "ring the dentist" in text
-    text, failed = await call(tools, "cancel", about="the laundry")
-    assert failed and "no reminder matches" in text
+    for unclear in [
+        "the laundry",
+        # Shares a word with one of them, and means neither.
+        "ring Dad",
+        "call Mum",
+        # Not a request for all of them.
+        "reminder",
+        "them",
+        "the reminder",
+        "my reminders",
+        "",
+    ]:
+        text, failed = await call(tools, "cancel", about=unclear)
+        assert failed and "nothing was cancelled" in text, (unclear, text)
     assert len(reminders(service)) == 2
 
 
 async def test_cancelling_all(tools, service):
     await call(tools, "create", text="ring Mum", in_minutes=5)
     await call(tools, "create", text="feed the cat", in_minutes=6)
-    text, failed = await call(tools, "cancel", about="all")
+    text, failed = await call(tools, "cancel", about="all of my reminders")
     assert not failed and text.startswith("Cancelled: ")
     assert reminders(service) == []
 
@@ -186,9 +208,9 @@ def test_a_request_makes_a_reminder_for_its_room_and_puck(tmp_path, llm_server):
     config = tmp_path / "tools.toml"
     config.write_text(
         "[servers.reminders]\n"
-        f"command = {json.dumps(sys.executable)}\n"
-        'args = ["-m", "jarvis_orchestrator.reminder_tools"]\n'
-        f'env = {{ JARVIS_URL = "http://127.0.0.1:{port}" }}\n'
+        # As deploy/setup.sh writes it: the installed command, found beside
+        # the orchestrator, and told where to call back by the orchestrator.
+        'command = "jarvis-tool-reminders"\n'
     )
     settings = Settings(
         _env_file=None,
@@ -222,12 +244,28 @@ def test_a_request_makes_a_reminder_for_its_room_and_puck(tmp_path, llm_server):
                 "tool_calls": [
                     (
                         "reminders__create",
-                        json.dumps({"text": "ring Mum", "time": "6pm", "day": "tomorrow"}),
+                        json.dumps(
+                            {
+                                "text": "ring Mum",
+                                "time": "6pm",
+                                "day": "tomorrow",
+                                # Not the model's to choose.
+                                "room": "Garage",
+                            }
+                        ),
                     )
                 ]
             },
             {"content": "I'll remind you at six tomorrow evening."},
         ]
+        # Another room's puck, heard from first: not this one.
+        fake.script.insert(0, {"content": "Hello."})
+        httpx.post(
+            f"{url}/v1/converse",
+            json={"text": "hello", "room": "Bedroom", "satellite_id": "assist_satellite.bed"},
+            timeout=30,
+        )
+        fake.requests.clear()
         response = httpx.post(
             f"{url}/v1/converse",
             json={

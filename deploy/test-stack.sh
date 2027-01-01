@@ -191,10 +191,11 @@ grep -q '"intent__HassTurnOff",' "$TOOLS_FILE" && [ "$(grep -c '^    "' "$TOOLS_
 lacks_secret "the token is not in the output" "$(cat "$HA_TOKEN_FILE")"
 grep -q '^\[servers\.home-assistant\]' "$TOOLS_FILE" && ok "the orchestrator's tool list was written" \
   || die "tools.toml was not written"
-grep -q '^\[servers\.reminders\]' "$TOOLS_FILE" \
-  && grep -qF "JARVIS_URL = \"http://127.0.0.1:$ORCHESTRATOR_PORT\"" "$TOOLS_FILE" \
-  && ok "the reminders tool is in it, calling back on the test's port" \
-  || die "tools.toml does not have the reminders tool"
+grep -q '^\[servers\.reminders\]' "$TOOLS_FILE" && grep -q '^command = "jarvis-tool-reminders"$' "$TOOLS_FILE" \
+  && ok "the reminders tool is in it" || die "tools.toml does not have the reminders tool"
+"$here/../orchestrator/.venv/bin/python" -c 'import sys, tomllib; tomllib.load(open(sys.argv[1], "rb"))' "$TOOLS_FILE" \
+  && ok "and the file is valid" || die "tools.toml is not valid TOML"
+tools_before=$(cksum <"$TOOLS_FILE")
 grep -qF "/api/mcp/assist" "$TOOLS_FILE" && ok "it uses only the part of the tool server for exposed devices" \
   || die "tools.toml does not point at the Assist tools"
 has "the run's login was revoked" "this run's login was revoked"
@@ -211,6 +212,7 @@ has "the tool server is not added twice" "the tool server (Model Context Protoco
 has "the token is kept" "still works; it is kept"
 [ "$(cat "$HA_TOKEN_FILE")" = "$first_token" ] && ok "the token file is unchanged" || die "the token was replaced"
 has "the tool list is left alone" "already has a home-assistant server"
+[ "$(cksum <"$TOOLS_FILE")" = "$tools_before" ] && ok "and is the same, byte for byte" || die "tools.toml was changed by a second run"
 expect_fail "the password without its leading and trailing spaces is refused" \
   setup_as "$user" "${password# }"
 has "because the login was refused" "refused the login"
@@ -296,7 +298,7 @@ start_orchestrator() {
   ( cd "$work/orchestrator-run" && exec env \
       ORCHESTRATOR_HOST="$ORCHESTRATOR_HOST" ORCHESTRATOR_PORT="$ORCHESTRATOR_PORT" \
       LLM_BASE_URL="http://127.0.0.1:$ollama_port/v1" LLM_MODEL="$model" LLM_API_KEY= \
-      TOOLS_CONFIG= LOG_LEVEL=info \
+      TOOLS_CONFIG= LOG_LEVEL=info HA_URL= REMINDERS_FILE=reminders.db \
       "$here/../orchestrator/.venv/bin/jarvis-orchestrator" ) >>"$orchestrator_log" 2>&1 &
   orchestrator_pid=$!
   disown "$orchestrator_pid"  # so the shell does not announce its end
@@ -408,30 +410,39 @@ curl -s -m 2 "http://$ORCHESTRATOR_HOST:$ORCHESTRATOR_PORT/healthz" | grep -q '"
   || { out=$(tail -n 20 "$orchestrator_log"); die "the reminders tool server is not connected"; }
 has "reminders are delivered through Home Assistant" "reminders through Home Assistant"
 reminders() { curl -s -m 5 "http://$ORCHESTRATOR_HOST:$ORCHESTRATOR_PORT/v1/reminders?state=$1"; }
+# The id of the one reminder in a state that is about the oven and was asked
+# from the kitchen; nothing if there is not exactly one.
+the_reminder() {
+  reminders "$1" | "$here/../orchestrator/.venv/bin/python" -c '
+import json, sys
+found = [r["id"] for r in json.load(sys.stdin)["reminders"]
+         if "oven" in r["text"].lower() and r["room"] == "Kitchen"]
+print(found[0] if len(found) == 1 else "")' 2>/dev/null || true
+}
 # A real model is answering, so it is given three goes to set one.
-set_one=no
+reminder_id=""
 for i in 1 2 3; do
   out=$(jarvis_ask --room Kitchen "Remind me in one minute to check the oven" 2>&1 || true)
-  if reminders pending | grep -qi 'oven'; then set_one=yes; break; fi
+  reminder_id=$(the_reminder pending)
+  [ -n "$reminder_id" ] && break
 done
-[ "$set_one" = yes ] && ok "a typed request set a reminder" || die "no reminder was set"
-reminders pending | grep -q '"room": *"Kitchen"' && ok "it carries the room it was asked from" \
-  || { out=$(reminders pending); die "the reminder has no room"; }
+[ -n "$reminder_id" ] && ok "a typed request set a reminder, with the room it was asked from" \
+  || { out=$(reminders all); die "no reminder was set"; }
 # It is kept in a file, so the orchestrator can be stopped while it waits.
 stop_orchestrator
 start_orchestrator && ok "the orchestrator was restarted with the reminder waiting" \
   || { out=$(cat "$orchestrator_log"); die "the orchestrator did not start again"; }
-reminders pending | grep -qi 'oven' && ok "the reminder is still there after the restart" \
+[ "$(the_reminder pending)" = "$reminder_id" ] && ok "the reminder is still there after the restart" \
   || { out=$(reminders all); die "the reminder did not survive the restart"; }
 delivered=no
 for i in $(seq 1 100); do
-  if grep -q ' reminder {.*"state": "delivered", "how": "notified"' "$orchestrator_log"; then delivered=yes; break; fi
+  if grep -q " reminder {\"id\": $reminder_id, \"state\": \"delivered\", \"how\": \"notified\"" "$orchestrator_log"; then delivered=yes; break; fi
   sleep 1
 done
 [ "$delivered" = yes ] && ok "it fired, and Home Assistant took it as a notification" \
   || { out=$(tail -n 20 "$orchestrator_log"); die "the reminder was not delivered through Home Assistant"; }
-reminders pending | grep -qi 'oven' && die "the reminder is still waiting after it fired"
-ok "and it is no longer waiting"
+[ "$(the_reminder delivered)" = "$reminder_id" ] && ok "and it is recorded as delivered, not waiting" \
+  || { out=$(reminders all); die "the reminder is not recorded as delivered"; }
 out=$(cat "$orchestrator_log")
 lacks "what the reminder said is not in the orchestrator's log" "check the oven"
 lacks_secret "the token is not in the orchestrator's log" "$(cat "$HA_TOKEN_FILE")"

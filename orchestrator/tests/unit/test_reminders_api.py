@@ -112,3 +112,47 @@ def test_a_reminders_file_that_would_keep_nothing_is_refused():
 
     with pytest.raises(ValidationError):
         Settings(_env_file=None, reminders_file=":memory:")
+
+
+@pytest.mark.parametrize(
+    ("host", "port", "url"),
+    [
+        ("127.0.0.1", 8700, "http://127.0.0.1:8700"),
+        ("0.0.0.0", 18700, "http://127.0.0.1:18700"),
+        ("192.0.2.7", 8700, "http://192.0.2.7:8700"),
+        ("::", 8700, "http://[::1]:8700"),
+        ("::1", 8700, "http://[::1]:8700"),
+    ],
+)
+def test_tool_servers_are_told_where_the_orchestrator_listens(host, port, url, monkeypatch):
+    from jarvis_orchestrator.app import _for_our_tool_servers
+
+    monkeypatch.delenv("TZ", raising=False)
+    settings = Settings(_env_file=None, orchestrator_host=host, orchestrator_port=port)
+    assert _for_our_tool_servers(settings) == {"JARVIS_URL": url}
+    # And the time zone the orchestrator keeps, so both mean the same six o'clock.
+    monkeypatch.setenv("TZ", "Pacific/Auckland")
+    assert _for_our_tool_servers(settings)["TZ"] == "Pacific/Auckland"
+
+
+@pytest.mark.parametrize(
+    ("url", "token_file", "expected"),
+    [
+        ("http://ha.local:8123/api/mcp/assist", "t", ("http://ha.local:8123", "t")),
+        ("http://ha.local:8123/api/mcp", "t", ("http://ha.local:8123", "t")),
+        # Served under a path: the path is kept, so the token goes nowhere else.
+        ("https://gate.example/ha/api/mcp/assist", "t", ("https://gate.example/ha", "t")),
+        # Not Home Assistant's tool server address: not guessed at.
+        ("http://ha.local:8123/mcp", "t", ("", "")),
+        ("http://xn--a.local/api/mcp/assist", "t", ("", "")),
+        ("http://ha.local:8123/api/mcp/assist", None, ("", "")),
+    ],
+)
+def test_home_assistant_is_taken_from_its_tool_server(url, token_file, expected):
+    from jarvis_orchestrator.app import _home_assistant_in
+    from jarvis_orchestrator.tools import ServerConfig
+
+    config = ServerConfig(url=url, token_file=token_file, token_env=None if token_file else "T")
+    assert _home_assistant_in({"home-assistant": config}) == expected
+    assert _home_assistant_in({"another": config}) == ("", "")
+    assert _home_assistant_in({}) == ("", "")

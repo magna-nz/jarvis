@@ -173,7 +173,10 @@ server in front of it can silently lose a call to a tool named any other way.
   request two minutes (`TURN_TIMEOUT_SECONDS`).
 - Only tools offered at the start of a request can be called in it.
 - A tool server started as a process does not inherit the orchestrator's
-  environment, and a server's address may not carry credentials.
+  environment, and a server's address may not carry credentials. It is told
+  where the orchestrator listens (`JARVIS_URL`) and its time zone (`TZ`). One
+  of the orchestrator's own, named `jarvis-tool-...`, is run from where it is
+  installed beside the orchestrator.
 - Tool results are untrusted text. The prompt tells the LLM not to take
   instructions from them, which reduces the risk and does not remove it: a tool
   server is trusted to the extent of everything the other tools can do.
@@ -298,6 +301,12 @@ restart. Stored on disk, fired through the announce path in 5.4.
   today's weekday when no day was said, so today's name is read as no day;
   and given no time it passes the time it is now, so a time within a minute
   of now is refused as no time.
+- Cancelling is by the words of the reminder. Exactly one waiting reminder
+  must have every word asked for; otherwise nothing is cancelled. Only "all"
+  or "every" cancels them all.
+- "In twenty minutes" is that long from the instant it was said, whatever the
+  clock does meanwhile. A time on the clock is that time on the day's own
+  clock.
 - The reminder's room is the request's, filled in as for any tool (5.3). Its
   puck is the one last heard from in that room: the orchestrator remembers
   the `satellite_id` of each room's latest request.

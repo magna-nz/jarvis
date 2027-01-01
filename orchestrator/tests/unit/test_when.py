@@ -67,6 +67,16 @@ def at(day: int, hour: int, minute: int = 0) -> datetime:
         (TWO_PM, "6am", "tomorrow", at(5, 6)),
         (TWO_PM, "8", "tomorrow night", at(5, 20)),
         (TWO_PM, "18:00", "tomorrow", at(5, 18)),
+        (TWO_PM, "6", "tomorrow morning", at(5, 6)),
+        (TWO_PM, "7", "tomorrow evening", at(5, 19)),
+        (TWO_PM, "9 at night", "", at(4, 21)),
+        (TWO_PM, "6.30", "", at(4, 18, 30)),
+        (TWO_PM, "6.30 p.m.", "", at(4, 18, 30)),
+        (TWO_PM, "quarter to twelve pm", "", at(5, 11, 45)),
+        (TWO_PM, "quarter to twelve am", "", at(4, 23, 45)),
+        # Twelve hours from now is a time, not the model filling a gap.
+        (TWO_PM, "2am", "", at(5, 2)),
+        (datetime(2027, 1, 4, 12, 0), "midnight", "", at(5, 0)),
         # Days of the week, and dates.
         (TWO_PM, "9am", "Wednesday", at(6, 9)),
         (TWO_PM, "9am", "on Sunday", at(10, 9)),
@@ -104,6 +114,17 @@ def test_minutes_from_now():
         ({"time_said": "2"}, "gave no time"),
         ({"time_said": "2:01 pm", "day_said": "Monday"}, "gave no time"),
         ({"time_said": "1:59"}, "gave no time"),
+        ({"time_said": "2pm"}, "gave no time"),
+        ({"day_said": "tomorrow evening"}, "needs a time"),
+        ({"in_minutes": True}, "number of minutes"),
+        ({"time_said": "-5"}, "not a time"),
+        ({"time_said": "1.5"}, "not a time"),
+        ({"time_said": "noon am"}, "not a time"),
+        ({"time_said": "\u00b2"}, "not a time"),
+        ({"time_said": "9" * 5000}, "not a time"),
+        ({"time_said": None}, "not a time"),
+        ({"time_said": 14}, "not a time"),
+        ({"time_said": "6", "day_said": "x" * 500}, "not a day"),
         ({"time_said": "soon"}, "not a time"),
         ({"time_said": "25:00"}, "not a time"),
         ({"time_said": "6:75"}, "not a time"),
@@ -123,3 +144,10 @@ def test_what_cannot_be_worked_out_says_why(kwargs, message):
 
 def test_a_time_just_past_is_the_next_one():
     assert resolve(datetime(2027, 1, 4, 13, 5), time_said="1") == at(5, 1)
+
+
+def test_nothing_but_a_when_error_is_ever_raised():
+    from datetime import datetime as real
+
+    with pytest.raises(WhenError):
+        resolve(real(9999, 12, 31, 23, 0), time_said="10")

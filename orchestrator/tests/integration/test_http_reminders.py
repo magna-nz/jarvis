@@ -285,13 +285,47 @@ def test_home_assistant_is_found_in_the_tool_servers_when_no_address_is_set(
 
 def test_an_address_that_is_set_wins_over_the_tool_servers(tmp_path, settings, home_assistant):
     fake, _ = home_assistant
+    other_token = tmp_path / "other-token"
+    other_token.write_text("a-token-for-somewhere-else")
     tools = tmp_path / "tools.toml"
     tools.write_text(
         '[servers.home-assistant]\nurl = "http://127.0.0.1:9/api/mcp"\n'
-        f'token_file = "{tmp_path / "ha-token"}"\n'
+        f'token_file = "{other_token}"\n'
     )
     with running(
         settings.model_copy(update={"tools_config": str(tools), "tool_connect_timeout_seconds": 1})
     ) as http:
         remind(http, "ring Mum", 0.2)
+        # The fake refuses any token but the one set beside the address.
         assert len(fake.wait_for_calls(1)) == 1
+
+
+def test_only_a_real_puck_is_remembered_for_a_room(tmp_path, home_assistant):
+    fake, url = home_assistant
+    token = tmp_path / "ha-token"
+    token.write_text(TOKEN)
+    from tests.fakes import FakeLLMServer
+
+    llm = FakeLLMServer()
+    with serve(llm.app) as llm_url:
+        settings = Settings(
+            _env_file=None,
+            llm_base_url=f"{llm_url}/v1",
+            reminders_file=str(tmp_path / "reminders.db"),
+            ha_url=url,
+            ha_token_file=str(token),
+        )
+        with running(settings) as http:
+            for satellite in ("assist_satellite.kitchen", "not a puck"):
+                http.post(
+                    "/v1/converse",
+                    json={"text": "hello", "room": "Kitchen", "satellite_id": satellite},
+                ).raise_for_status()
+            remind(http, "ring Mum", 0.2, room="Kitchen")
+            remind(http, "feed the cat", 0.3, room="Hall")
+            calls = fake.wait_for_calls(2)
+    assert [action for action, _ in calls] == [
+        "assist_satellite.announce",
+        "persistent_notification.create",
+    ]
+    assert calls[0][1]["entity_id"] == "assist_satellite.kitchen"

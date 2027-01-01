@@ -552,10 +552,9 @@ only = [
 # Reminders: "remind me at six to ring Mum". The orchestrator keeps them and
 # this lets the LLM set, list and cancel them. A reminder that falls due is
 # spoken or shown through the Home Assistant above.
+# It comes with the orchestrator, which tells it where to call back.
 [servers.reminders]
 command = "jarvis-tool-reminders"
-# Where the orchestrator listens, for the tool to call it back.
-env = { JARVIS_URL = "http://127.0.0.1:$orchestrator_port" }
 TOML
       if [ -s "$tools_file" ]; then
         log "wrote $tools_file, which connects the orchestrator to Home Assistant's tools and to reminders"
@@ -567,7 +566,6 @@ TOML
         log "It has no reminders server. To be able to ask for reminders, add to it:"
         log "    [servers.reminders]"
         log "    command = \"jarvis-tool-reminders\""
-        log "    env = { JARVIS_URL = \"http://127.0.0.1:$orchestrator_port\" }"
       fi
     else
       log "$tools_file exists and has no home-assistant server. It is left as it is."

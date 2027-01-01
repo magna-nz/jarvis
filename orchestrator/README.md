@@ -126,9 +126,15 @@ LLM three tools: set one, list them, cancel one. `deploy/setup.sh` adds it to
 ```toml
 [servers.reminders]
 command = "jarvis-tool-reminders"
-# Only if the orchestrator is not on port 8700:
-env = { JARVIS_URL = "http://127.0.0.1:8700" }
 ```
+
+The orchestrator runs it from where it is installed beside itself, and tells
+it where to call back (`JARVIS_URL`) and the time zone it keeps (`TZ`).
+
+Cancelling is strict. "Cancel the reminder about the bins" cancels the one
+reminder that has every word asked for; if none or more than one does,
+nothing is cancelled and Jarvis says what is waiting. Only "all" or "every"
+cancels them all.
 
 **How a time is understood.** The LLM is not trusted with date arithmetic.
 It passes the time and the day as they were said, and the tool server works
