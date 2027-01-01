@@ -71,7 +71,7 @@ async def test_two_tools_that_come_to_the_same_name_are_both_offered():
 
     server = MCPServer("twins", log_level="ERROR")
     for name in ("lamp__on", "lamp_on", "lamp-on"):
-        server.add_tool(lambda: "done", name=name, description=name)
+        server.add_tool(lambda name=name: f"this is {name}", name=name, description=name)
     box = Toolbox(
         servers=[
             ToolServer("twins", None, target=server, call_timeout_seconds=5,
@@ -81,10 +81,23 @@ async def test_two_tools_that_come_to_the_same_name_are_both_offered():
     )  # fmt: skip
     await box.start(wait_seconds=5)
     try:
-        names = sorted(spec["function"]["name"] for spec in box.snapshot().specs())
+        offered = box.snapshot()
+        names = sorted(spec["function"]["name"] for spec in offered.specs())
+        # Each name reaches a different one of the three.
+        reached = {str(await offered.call(name, "{}", room=None)) for name in names}
     finally:
         await box.aclose()
     assert names == ["twins__lamp_on", "twins__lamp_on_2", "twins__lamp_on_3"]
+    assert reached == {"this is lamp__on", "this is lamp_on", "this is lamp-on"}
+
+
+def test_a_server_name_cannot_end_in_a_line_break(tmp_path):
+    """TOML allows it in a quoted key, and it would come to the same offered
+    name as the server without one."""
+    path = tmp_path / "tools.toml"
+    path.write_text('[servers.ha]\ncommand = "x"\n[servers."ha\\n"]\ncommand = "x"\n')
+    with pytest.raises(ToolConfigError):
+        load_server_configs(path)
 
 
 @pytest.mark.parametrize("name", ["a-", "a--b", "-a", "a_b", "A", "a" * 32, "a-b-"])
@@ -105,15 +118,21 @@ def test_ordinary_server_names_are_accepted(tmp_path, name):
 # --- offering only some of a server's tools
 
 
-async def _offered(only, caplog=None):
-    from jarvis_orchestrator.tools import ServerConfig, Toolbox, ToolServer
+def _server(only, **options):
+    from jarvis_orchestrator.tools import ServerConfig, ToolServer
     from tests.fake_tool_server import build_server
 
     config = ServerConfig(url="http://unused.invalid/mcp", only=only)
-    server = ToolServer(
+    return ToolServer(
         "demo", config, target=build_server("demo"), call_timeout_seconds=5,
-        connect_timeout_seconds=5, retry_seconds=30,
+        connect_timeout_seconds=5, **{"retry_seconds": 30, **options},
     )  # fmt: skip
+
+
+async def _offered(only, caplog=None):
+    from jarvis_orchestrator.tools import Toolbox
+
+    server = _server(only)
     box = Toolbox(servers=[server], max_result_chars=4000)
     await box.start(wait_seconds=5)
     try:
@@ -134,6 +153,41 @@ async def test_a_name_the_server_does_not_have_is_said_once_and_costs_nothing(ca
     assert await _offered(["set_lamp", "set_lmap"]) == ["demo__set_lamp"]
     warnings = [r.getMessage() for r in caplog.records if "does not have" in r.getMessage()]
     assert len(warnings) == 1 and "set_lmap" in warnings[0]
+
+
+async def test_it_is_still_said_once_when_the_server_is_asked_again(caplog):
+    import asyncio
+
+    from jarvis_orchestrator.tools import Toolbox
+
+    box = Toolbox(
+        servers=[_server(["set_lamp", "set_lmap"], ping_seconds=0.05)], max_result_chars=4000
+    )
+    await box.start(wait_seconds=5)
+    try:
+        await asyncio.sleep(0.5)  # several refreshes
+    finally:
+        await box.aclose()
+    warnings = [r.getMessage() for r in caplog.records if "does not have" in r.getMessage()]
+    assert len(warnings) == 1
+
+
+async def test_a_tool_left_out_cannot_be_called_even_by_its_own_name():
+    import dataclasses
+
+    from jarvis_orchestrator.tools import Toolbox
+
+    server = _server(["set_lamp"])
+    box = Toolbox(servers=[server], max_result_chars=4000)
+    await box.start(wait_seconds=5)
+    try:
+        allowed = server.tools()[0]
+        ok, text = await server.call(
+            dataclasses.replace(allowed, remote_name="add"), {"a": 1, "b": 2}
+        )
+    finally:
+        await box.aclose()
+    assert not ok and "3" not in text
 
 
 @pytest.mark.parametrize("only", ["[]", '[""]', '"set_lamp"', "[1]"])
@@ -170,9 +224,8 @@ def test_a_file_that_is_not_one_token_is_refused_without_showing_it(tmp_path, co
     message = str(caught.value)
     assert "token_file" in message and str(tmp_path) not in message
     assert "two tokens" not in message and "line" not in message
-    # Nor does the error carry the one that held the path or the bytes.
-    error = caught.value
-    assert error.__cause__ is None and (error.__context__ is None or error.__suppress_context__)
+    # Nor does the error carry another that held the path or the bytes.
+    assert caught.value.__cause__ is None and caught.value.__context__ is None
 
 
 @pytest.mark.parametrize(

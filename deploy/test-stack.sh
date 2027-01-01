@@ -36,7 +36,16 @@ case $ORCHESTRATOR_PORT in
 esac
 # These would otherwise win over the test's own .env, or change what setup.sh
 # does, and could point the test at an orchestrator that is really in use.
-unset ORCHESTRATOR_HOST_IP ORCHESTRATOR_URL USE_ORCHESTRATOR TEST_ROOM
+unset ORCHESTRATOR_HOST_IP ORCHESTRATOR_URL USE_ORCHESTRATOR TEST_ROOM TEST_LIGHT_AREAS
+# An inherited log path could be a real file; the test's log stays in its own directory.
+unset LOG_FILE
+for port in "$HA_PORT" "$WHISPER_PORT" "$PIPER_PORT"; do
+  case $port in
+    ''|*[!0-9]*|0*|8700|8123|10300|10200)
+      echo "The test's ports must be port numbers, and not the ones the real services use." >&2
+      exit 1 ;;
+  esac
+done
 export ORCHESTRATOR_PORT
 # Where the test's orchestrator listens. Docker Desktop reaches this machine's
 # own address; on Linux a container reaches the host at the bridge's gateway.
@@ -170,6 +179,12 @@ has "and the answer is Ollama's own" "the answer came from Ollama directly"
 has "Home Assistant answers a simple command itself" "Home Assistant answered that itself, before the agent"
 has "Home Assistant's tool server was added" "added the tool server"
 has "a token was made for the orchestrator" "made the token 'Jarvis orchestrator'"
+[ -z "$(ls -A "$work/orchestrator-run" | grep -v -e '^ha-token$' -e '^tools.toml$' || true)" ] \
+  && ok "no part-written token is left beside it" || die "something else was left beside the token"
+[ -z "$(docker compose exec -T homeassistant sh -c 'ls /tmp/jarvis-orchestrator-token.* 2>/dev/null' || true)" ] \
+  && ok "no copy of the token is left in the container" || die "the token was left in the container"
+grep -q '"intent__HassTurnOff",' "$TOOLS_FILE" && [ "$(grep -c '^    "' "$TOOLS_FILE")" -eq 4 ] \
+  && ok "it offers the short list of tools" || die "tools.toml does not have the short list"
 [ -s "$HA_TOKEN_FILE" ] && ok "the token is in its file" || die "there is no token file"
 [ "$(ls -l "$HA_TOKEN_FILE" | cut -c1-10)" = "-rw-------" ] && ok "only its owner can read it" \
   || die "the token file can be read by others"
@@ -328,7 +343,7 @@ step "Switching a demo light through the orchestrator"
 # The token goes to curl on its standard input, never on a command line.
 with_token() {
   printf 'header = "Authorization: Bearer %s"\n' "$(tr -d '\r\n' <"$HA_TOKEN_FILE")" \
-    | curl -s -m 10 --config - "$@"
+    | curl -q -s -m 10 --config - "$@"
 }
 light() { with_token "http://localhost:$HA_PORT/api/states/$1" | sed -n 's/.*"state":"\([a-z]*\)".*/\1/p'; }
 switch() {
@@ -371,6 +386,15 @@ switch on light.kitchen_lights || die "could not switch the kitchen lights back 
 asked_until light.bed_light off --room Bedroom "Turn off the light" \
   && ok "'the light', asked from the bedroom, meant the bedroom's" || die "the bed light is still on"
 [ "$(light light.kitchen_lights)" = on ] && ok "and not the kitchen's" || die "the kitchen lights were switched off too"
+# The same words from the other room: ignoring the room cannot pass both.
+switch on light.bed_light || die "could not switch the bed light back on"
+asked_until light.kitchen_lights off --room Kitchen "Turn off the light" \
+  && ok "the same words from the kitchen meant the kitchen's" || die "the kitchen lights are still on"
+[ "$(light light.bed_light)" = on ] && ok "and not the bedroom's" || die "the bed light was switched off too"
+switch on light.kitchen_lights || die "could not switch the kitchen lights back on"
+asked_until light.bed_light off --room Bedroom "Turn off the lamp" \
+  && ok "'the lamp' is the light in the room" || die "the bed light is still on after 'the lamp'"
+[ "$(light light.kitchen_lights)" = on ] && ok "and only that one" || die "the kitchen lights were switched off too"
 out=$(cat "$orchestrator_log")
 has "the orchestrator's log shows Home Assistant's tool doing it" '"name": "home_assistant__intent_HassTurnOff", "ms": '
 lacks_secret "the token is not in the orchestrator's log" "$(cat "$HA_TOKEN_FILE")"

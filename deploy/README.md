@@ -311,8 +311,11 @@ Log in with the same account as on the first machine.
   `SKIP_CONFIGURE=1 ./setup.sh` leaves it, is replaced without asking.
 - **Both machines should run the same Home Assistant version**, which they do
   if `HA_IMAGE` in `.env` matches. Import warns when they differ.
-- **Not carried across:** `.env`, which differs between machines, and the
-  Ollama model, which `setup.sh` pulls.
+- **Not carried across:** `.env`, which differs between machines, the
+  Ollama model, which `setup.sh` pulls, and the orchestrator's token and
+  `tools.toml`, which live in `orchestrator/`. Run `setup.sh` on the new
+  machine after importing: it makes a new token there, and writes
+  `tools.toml` if there is none.
 
 ## Moving to the PC
 

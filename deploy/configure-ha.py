@@ -33,6 +33,7 @@ HA_IMAGE. Last checked against Home Assistant 2026.11.1.
 """
 
 import asyncio
+import contextlib
 import getpass
 import os
 import sys
@@ -612,21 +613,44 @@ async def make_tools_token(ha):
     if not path:
         log("no new token for the orchestrator was asked for")
         return
-    for token in await ha.command("auth/refresh_tokens"):
-        if token.get("type") == "long_lived_access_token" and token.get("client_name") == TOKEN_NAME:
-            await ha.command("auth/delete_refresh_token", refresh_token_id=token["id"])
-            log(f"removed the earlier token '{TOKEN_NAME}'")
-    token = await ha.command(
-        "auth/long_lived_access_token", client_name=TOKEN_NAME, lifespan=3650
-    )
+
+    async def ours():
+        return [
+            token["id"]
+            for token in await ha.command("auth/refresh_tokens")
+            if token.get("type") == "long_lived_access_token"
+            and str(token.get("client_name", "")).startswith(TOKEN_NAME)
+        ]
+
+    # The new one is made and safely written before the earlier ones go, so
+    # a failure part-way never leaves the orchestrator with no token at all.
+    # Home Assistant wants each name once, hence the time in the new one's.
+    earlier = await ours()
+    name = TOKEN_NAME if not earlier else f"{TOKEN_NAME} ({time.strftime('%Y-%m-%d %H:%M:%S')})"
+    token = await ha.command("auth/long_lived_access_token", client_name=name, lifespan=3650)
+    part = path + ".part"
     try:
         # Created for this user only, and never opened if something is there.
-        handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        # Written whole under another name first: a file at the real path is
+        # always a complete token.
+        handle = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(handle, "w") as file:
+            file.write(token + "\n")
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(part, path)
     except OSError as error:
-        raise Failed(f"Could not write the token file: {type(error).__name__}") from None
-    with os.fdopen(handle, "w") as file:
-        file.write(token + "\n")
-    log(f"made the token '{TOKEN_NAME}' (it lasts ten years; it is listed under your")
+        kind = type(error).__name__
+        with contextlib.suppress(OSError):
+            os.unlink(part)
+        for token_id in await ours():
+            if token_id not in earlier:
+                await ha.command("auth/delete_refresh_token", refresh_token_id=token_id)
+        raise Failed(f"Could not write the token file ({kind}). The new token was removed.") from None
+    for token_id in earlier:
+        await ha.command("auth/delete_refresh_token", refresh_token_id=token_id)
+        log("removed an earlier token made for the orchestrator")
+    log(f"made the token '{name}' (it lasts ten years; it is listed under your")
     log("profile's Security tab, where it can be removed)")
 
 
@@ -929,6 +953,8 @@ async def main():
             conversation, ollama_entry = await ensure_ollama(ha)
 
             say("Home Assistant's tools, for the orchestrator")
+            if setting("USE_ORCHESTRATOR").lower() not in ("auto", "yes", "no"):
+                raise Failed("USE_ORCHESTRATOR must be auto, yes or no.")
             if setting("USE_ORCHESTRATOR").lower() == "no":
                 log("USE_ORCHESTRATOR=no: the tool server is not added")
             else:

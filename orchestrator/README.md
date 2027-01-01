@@ -3,9 +3,9 @@
 The brain: it takes what was said, asks the LLM, and returns what to say.
 [SPEC.md](../SPEC.md) sections 4.2 and 5.1 are the design.
 
-It answers questions and can call tools on the tool servers listed in
-`tools.toml`. Connecting Home Assistant's own tool server, the Home Assistant
-agent that sends it requests, and per-turn timings are the next pieces.
+It answers questions and calls tools on the tool servers listed in
+`tools.toml`, Home Assistant's own among them. Home Assistant's Jarvis agent
+sends it requests.
 
 ## Run it
 
@@ -234,6 +234,17 @@ uv run jarvis ask --room Bedroom "turn off the light"
   area Bedroom, domain light. For that to work the room a request comes from
   must be the name of an area in Home Assistant, and the device must be in
   that area.
+- **Two mistakes put right.** A small model makes two mistakes with these
+  tools that no wording of the prompt cured without causing worse ones, so
+  the orchestrator corrects them itself, for any tool that takes `name`,
+  `area` and `domain` and no `room`. Asked for "the lamp", the model passes
+  the name "Lamp": the name is taken out, and the call becomes the lights in
+  the area it gave, or else in the room the request came from. (With no area
+  and no room nothing is changed: a domain alone would be every light in the
+  house.) And given a device by name, the model adds the room it is in: if
+  the server finds nothing, the call is made once more with the name alone.
+  An area is never tried alone, so a device that does not exist switches
+  nothing.
 - **What it cannot do yet.** Nothing tells the LLM what your devices are
   called. A request that names a room and a kind of thing works; a device
   whose name sounds like a room ("the ceiling lights") is looked for as a
@@ -253,6 +264,8 @@ Secrets:
 - A `url` may not carry a user name, password or query string. Keep tokens
   out of the path too: requests to a tool server are logged with their
   address.
+- A token file is protected only by its permissions: any program running as
+  you can read it, a tool server started with `command` included.
 - A server started with `command` does not inherit the orchestrator's
   environment, which holds the LLM key and other servers' tokens. It gets
   `PATH`, `HOME` and a few like them, plus whatever its own `env` lists.

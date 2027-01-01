@@ -80,16 +80,40 @@ def test_a_device_asked_for_by_name_is_switched(jarvis, house):
     assert now() == ALL_ON | {"Kitchen Lights": "off"}, reply
 
 
-def test_the_light_means_the_one_in_the_room_the_request_came_from(jarvis, house):
+# The same words from different rooms: a model that ignored the room could
+# not get more than one of each right.
+@pytest.mark.parametrize(
+    ("room", "device"), [("Kitchen", "Kitchen Lights"), ("Bedroom", "Bed Light")]
+)
+def test_the_light_means_the_one_in_the_room_the_request_came_from(jarvis, house, room, device):
     _, now = house
-    reply = ask(jarvis, "Turn off the light.", room="Kitchen")["reply"]
-    assert now() == ALL_ON | {"Kitchen Lights": "off"}, reply
+    reply = ask(jarvis, "Turn off the light.", room=room)["reply"]
+    assert now() == ALL_ON | {device: "off"}, reply
 
 
-def test_the_lamp_is_a_light_and_other_things_in_the_room_are_left_alone(jarvis, house):
+@pytest.mark.parametrize(
+    ("room", "device"), [("Kitchen", "Kitchen Lights"), ("Bedroom", "Bed Light")]
+)
+def test_the_lamp_is_a_light_and_other_things_are_left_alone(jarvis, house, room, device):
+    """Everything starts off, so switching on more than the one light in the
+    room, or the fan beside it, shows."""
     set_up, now = house
-    set_up(Bed_Light="off")
-    reply = ask(jarvis, "Turn on the lamp.", room="Bedroom")["reply"]
+    set_up(**{name.replace(" ", "_"): "off" for name in HOUSE})
+    all_off = {name: "off" for name in HOUSE}
+    reply = ask(jarvis, "Turn on the lamp.", room=room)["reply"]
+    assert now() == all_off | {device: "on"}, reply
+
+
+def test_a_device_named_from_another_room_is_the_one_switched(jarvis, house):
+    _, now = house
+    reply = ask(jarvis, "Turn off the reading lamp.", room="Kitchen")["reply"]
+    assert now() == ALL_ON | {"Reading Lamp": "off"}, reply
+
+
+def test_a_device_that_does_not_exist_switches_nothing_else(jarvis, house):
+    """Not finding it must not turn into switching whatever is in the room."""
+    _, now = house
+    reply = ask(jarvis, "Turn off the aquarium heater.", room="Kitchen")["reply"]
     assert now() == ALL_ON, reply
 
 

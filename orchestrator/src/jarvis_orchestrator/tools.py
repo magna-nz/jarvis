@@ -42,7 +42,7 @@ ROOM_ARGUMENT = "room"
 # lost without a word between the model and the server in front of it. With
 # qwen3:8b on Ollama, measured: a hyphen anywhere in the name loses every
 # call, and a second pair of underscores loses five calls in six.
-_NAME_OK = re.compile(r"^[A-Za-z0-9]+(_[A-Za-z0-9]+)*__[A-Za-z0-9]+(_[A-Za-z0-9]+)*$")
+_NAME_OK = re.compile(r"[A-Za-z0-9]+(_[A-Za-z0-9]+)*__[A-Za-z0-9]+(_[A-Za-z0-9]+)*\Z")
 _NAME_MAX = 64
 _NAME_BAD_RUN = re.compile(r"[^A-Za-z0-9]+")
 
@@ -132,7 +132,8 @@ class ServerConfig(BaseModel):
         return "http" if (self.url or "").strip() else "stdio"
 
 
-_SERVER_NAME = re.compile(r"^(?=.{1,31}$)[a-z][a-z0-9]*(-[a-z0-9]+)*$")
+# Matched whole, with fullmatch: "$" would let a name end in a line break.
+_SERVER_NAME = re.compile(r"(?=[a-z0-9-]{1,31}\Z)[a-z][a-z0-9]*(-[a-z0-9]+)*")
 _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
 
 # The keywords that let a JSON Schema say more about the same object.
@@ -166,7 +167,7 @@ def load_server_configs(path: Path) -> dict[str, ServerConfig]:
 
     configs: dict[str, ServerConfig] = {}
     for name, body in servers.items():
-        if not _SERVER_NAME.match(name):
+        if not _SERVER_NAME.fullmatch(name):
             raise ToolConfigError(
                 f"{path}: server name {name!r} must be lower-case letters and digits, in "
                 "words joined by single hyphens, starting with a letter, at most 31 characters"
@@ -197,6 +198,10 @@ class Tool:
     parameters: dict[str, Any]
     takes_room: bool
     room_required: bool
+    # Whether it finds devices by name, area and domain, as Home Assistant's
+    # tools do, and whether its domain is a list. See aim_at_devices.
+    finds_devices: bool = False
+    domain_is_list: bool = False
 
     def spec(self) -> dict[str, Any]:
         """The tool in the chat completions API's shape."""
@@ -238,6 +243,8 @@ def describe_tool(
         # Something JSON cannot carry, too large, or too deeply nested.
         return None
 
+    properties = parameters["properties"]
+    domain = properties.get("domain")
     return Tool(
         name=name,
         server=server,
@@ -246,7 +253,74 @@ def describe_tool(
         parameters=parameters,
         takes_room=takes_room,
         room_required=room_required,
+        finds_devices=not takes_room and {"name", "area", "domain"} <= properties.keys(),
+        domain_is_list=isinstance(domain, dict) and _allows_list(domain),
     )
+
+
+def _allows_list(schema: dict[str, Any]) -> bool:
+    kinds = schema.get("type")
+    if kinds == "array" or (isinstance(kinds, list) and "array" in kinds):
+        return True
+    return any(
+        isinstance(option, dict) and option.get("type") == "array"
+        for option in schema.get("anyOf", [])
+    )
+
+
+# Words for a kind of device that a small model passes as if they were a
+# device's name, and the domain each one means.
+_KIND_WORDS = {"lamp": "light", "lamps": "light", "light": "light", "lights": "light"}
+
+
+def aim_at_devices(tool: Tool, arguments: dict[str, Any], room: str | None) -> dict[str, Any]:
+    """Puts right the one mistake a small model keeps making with a tool
+    that finds devices by name, area and domain.
+
+    Asked for "the lamp", it passes the name "Lamp". No device is called
+    that, so nothing is found. The person meant the lights where they are:
+    the name comes out, the domain goes in, and the area is the one the model
+    gave or else the room the request came from. With neither, nothing is
+    changed: a domain alone would mean every light in the house.
+
+    A tool of our own takes a `room` and is not touched; this is for tools
+    that are not ours to shape.
+    """
+    if not tool.finds_devices:
+        return arguments
+    name = arguments.get("name")
+    domain = _KIND_WORDS.get(name.strip().casefold()) if isinstance(name, str) else None
+    if domain is None:
+        return arguments
+    area = arguments.get("area") or arguments.get("floor") or room
+    if not area:
+        return arguments
+    aimed = {key: value for key, value in arguments.items() if key != "name"}
+    if not arguments.get("area") and not arguments.get("floor"):
+        aimed["area"] = room
+    if not aimed.get("domain"):
+        aimed["domain"] = [domain] if tool.domain_is_list else domain
+    return aimed
+
+
+def without_the_area(tool: Tool, arguments: dict[str, Any]) -> dict[str, Any] | None:
+    """What to try when a tool that finds devices found none with a name and
+    an area together, or None if there is nothing else to try.
+
+    A small model adds the room it is in to a device it was given by name,
+    and a device somewhere else is then not found. The name alone is tried:
+    it can only reach a device that is really called that.
+    """
+    if not tool.finds_devices or not arguments.get("area"):
+        return None
+    if not isinstance(arguments.get("name"), str) or not arguments["name"].strip():
+        return None
+    return {key: value for key, value in arguments.items() if key != "area"}
+
+
+class Refusal(str):
+    """Why a tool call failed, when the server itself answered and said so.
+    A plain string is a failure to reach it or to hear back in time."""
 
 
 def _check_sendable(schema: dict[str, Any]) -> None:
@@ -358,6 +432,7 @@ class ToolServer:
         self._only = frozenset(config.only) if config is not None and config.only else None
         # Names in 'only' the server turned out not to have, already warned of.
         self._missing_warned: frozenset[str] = frozenset()
+        self._token_in_use: str | None = None
         # Tests pass a server object here to connect to it in-process.
         self._target = target
         self._call_timeout = call_timeout_seconds
@@ -494,7 +569,26 @@ class ToolServer:
                     # Not while a call is running: a second request on the
                     # same connection could cost that call its answer.
                     if self._active == 0:
+                        if self._token_replaced():
+                            # A connection keeps the token it was made with,
+                            # and a server may go on answering a revoked one
+                            # with refusals that look like any other. So a
+                            # new token in the file means a new connection.
+                            log.info("tool server %s: its token changed; reconnecting", self.name)
+                            self._connection = None
+                            return
                         await self._check(connection)
+
+    def _token_replaced(self) -> bool:
+        """Whether the token file now holds a different token. A file that
+        cannot be read just now is not a reason to drop a working connection."""
+        config = self._config
+        if config is None or not config.token_file or self._token_in_use is None:
+            return False
+        try:
+            return _token_from(config.token_file) != self._token_in_use
+        except ToolConfigError:
+            return False
 
     async def _check(self, connection: _Connection) -> None:
         """Asks an idle server for its tools again.
@@ -553,7 +647,8 @@ class ToolServer:
                 raise ToolConfigError("the environment variable named by 'token_env' is not set")
             headers["Authorization"] = f"Bearer {token}"
         elif config.token_file:
-            headers["Authorization"] = f"Bearer {_token_from(config.token_file)}"
+            self._token_in_use = _token_from(config.token_file)
+            headers["Authorization"] = f"Bearer {self._token_in_use}"
         # This HTTP client is ours, so it is ours to close: the stack does
         # that when the connection ends.
         http_client = await stack.enter_async_context(create_mcp_http_client(headers=headers))
@@ -578,6 +673,7 @@ class ToolServer:
             for remote in page.tools:
                 if self._only is not None and remote.name not in self._only:
                     continue
+                seen.add(remote.name)
                 tool = describe_tool(
                     self.name, remote.name, remote.description, remote.input_schema
                 )
@@ -594,7 +690,6 @@ class ToolServer:
                         "tool server %s: only the first %d tools are used", self.name, len(tools)
                     )
                     return tools
-                seen.add(remote.name)
             cursor = getattr(page, "next_cursor", None)
             if not cursor:
                 self._warn_of_missing(seen)
@@ -605,20 +700,21 @@ class ToolServer:
         misspelt name would otherwise just be a tool that never appears."""
         if self._only is None:
             return
-        missing = frozenset(self._only - seen)
-        for name in sorted(missing - self._missing_warned):
+        for name in sorted(self._only - seen - self._missing_warned):
             log.warning(
                 "tool server %s: 'only' names %r, which the server does not have",
                 self.name,
                 name[:80],
             )
-        self._missing_warned = missing
+        self._missing_warned |= self._only - seen
 
     async def call(self, tool: Tool, arguments: dict[str, Any]) -> tuple[bool, str]:
         """Runs a tool. Returns whether it worked, and its text."""
         connection = self._connection
         if connection is None:
             return False, f"the {self.name} tools are not available right now"
+        if self._only is not None and tool.remote_name not in self._only:
+            return False, "that tool is not one this server is allowed to offer"
         self._active += 1
         try:
             async with asyncio.timeout(self._call_timeout):
@@ -630,12 +726,13 @@ class ToolServer:
             return self._lost(connection, error)
         except MCPError as error:
             # The server answered, with a refusal. The connection is fine.
-            return False, _one_line(error)
+            return False, Refusal(_one_line(error))
         except Exception as error:  # noqa: BLE001 - whatever a broken connection raises
             return self._lost(connection, error)
         finally:
             self._active -= 1
-        return not result.is_error, _result_text(result)
+        text = _result_text(result)
+        return not result.is_error, Refusal(text) if result.is_error else text
 
     def _lost(self, connection: _Connection, error: BaseException) -> tuple[bool, str]:
         """A connection broke during a call: drop it and connect again.
@@ -664,18 +761,24 @@ def _token_from(path: str) -> str:
     No message here repeats the path or anything read: a token put where the
     path belongs, or a file that is not a token, must not end up in a log.
     """
+    # Nothing is raised from inside the "except": the error caught there can
+    # carry what was read, and would travel with whatever was raised.
+    raw = None
+    if not Path(path).is_file():
+        raise ToolConfigError("the file named by 'token_file' is not there")
     try:
-        file = Path(path)
-        if not file.is_file():
-            raise ToolConfigError("the file named by 'token_file' is not there")
-        if file.stat().st_size > _MAX_TOKEN_FILE_BYTES:
-            raise ToolConfigError("the file named by 'token_file' is too large to be a token")
-        token = file.read_text(encoding="ascii").strip()
-    except (OSError, ValueError):
-        raise ToolConfigError("the file named by 'token_file' cannot be read") from None
-    if not token or any(not 33 <= ord(char) <= 126 for char in token):
+        with open(path, "rb") as file:
+            raw = file.read(_MAX_TOKEN_FILE_BYTES + 1)
+    except OSError:
+        pass
+    if raw is None:
+        raise ToolConfigError("the file named by 'token_file' cannot be read")
+    if len(raw) > _MAX_TOKEN_FILE_BYTES:
+        raise ToolConfigError("the file named by 'token_file' is too large to be a token")
+    token = raw.strip()
+    if not token or any(not 33 <= byte <= 126 for byte in token):
         raise ToolConfigError("the file named by 'token_file' does not hold one token")
-    return token
+    return token.decode("ascii")
 
 
 def _renamed(tool: Tool, taken: dict[str, Tool]) -> Tool | None:
@@ -821,7 +924,16 @@ class TurnTools:
                     ok=False,
                 )
 
+        parsed = aim_at_devices(tool, parsed, room)
         worked, text = await server.call(tool, parsed)
+        if not worked and isinstance(text, Refusal):
+            # Only after the server answered: a call that timed out may
+            # still be running, and is not made a second time.
+            again = without_the_area(tool, parsed)
+            if again is not None:
+                worked_again, text_again = await server.call(tool, again)
+                if worked_again:
+                    worked, text = True, text_again
         if not worked:
             text = f"Error: {text or 'the tool failed'}"
         return ToolResult(text[: self.max_result_chars] or "Done.", ok=worked)

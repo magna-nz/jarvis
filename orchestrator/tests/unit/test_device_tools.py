@@ -1,0 +1,203 @@
+"""Tools that find devices by name, area and domain, as Home Assistant's do.
+
+They are not ours to shape, so the room cannot be filled in for them the way
+it is for a tool that takes `room`. A small model makes two mistakes with
+them again and again, and the orchestrator puts both right itself, because
+no wording of the prompt made the model both reliable and safe.
+"""
+
+import json
+
+import pytest
+
+from jarvis_orchestrator.tools import (
+    Toolbox,
+    ToolServer,
+    aim_at_devices,
+    describe_tool,
+    without_the_area,
+)
+from tests import fake_home_server
+
+FINDER = {
+    "type": "object",
+    "properties": {
+        "name": {"type": "string"},
+        "area": {"type": "string"},
+        "floor": {"type": "string"},
+        "domain": {"type": "array", "items": {"type": "string"}},
+    },
+}
+TOOL = describe_tool("home-assistant", "intent__HassTurnOff", "", FINDER)
+OURS = describe_tool(
+    "demo",
+    "set_lamp",
+    "",
+    {"type": "object", "properties": {"name": {}, "area": {}, "domain": {}, "room": {}}},
+)
+PLAIN = describe_tool(
+    "demo", "add", "", {"type": "object", "properties": {"name": {"type": "string"}}}
+)
+
+
+def test_a_tool_is_known_by_its_arguments():
+    assert TOOL.finds_devices and TOOL.domain_is_list
+    assert not OURS.finds_devices and not PLAIN.finds_devices
+
+
+@pytest.mark.parametrize("word", ["lamp", "Lamp", " LIGHT ", "lights", "Lamps"])
+def test_a_kind_of_thing_given_as_a_name_becomes_the_lights_in_the_room(word):
+    assert aim_at_devices(TOOL, {"name": word}, "Kitchen") == {
+        "area": "Kitchen",
+        "domain": ["light"],
+    }
+
+
+def test_an_area_the_model_gave_is_kept_over_the_room():
+    sent = {"name": "lights", "area": "Bedroom", "domain": ["light"]}
+    assert aim_at_devices(TOOL, sent, "Kitchen") == {"area": "Bedroom", "domain": ["light"]}
+
+
+def test_a_domain_the_model_gave_is_kept():
+    sent = {"name": "lamp", "domain": ["switch"]}
+    assert aim_at_devices(TOOL, sent, "Hall") == {"area": "Hall", "domain": ["switch"]}
+
+
+def test_with_no_room_and_no_area_nothing_is_changed():
+    """A domain alone would be every light in the house."""
+    sent = {"name": "lamp", "domain": ["light"]}
+    assert aim_at_devices(TOOL, sent, None) == sent
+    assert aim_at_devices(TOOL, sent, "") == sent
+
+
+@pytest.mark.parametrize(
+    "sent",
+    [
+        {"name": "Reading Lamp"},
+        {"name": "Lamp Post", "area": "Garden"},
+        {"area": "Kitchen", "domain": ["light"]},
+        {"name": 3},
+        {},
+    ],
+)
+def test_anything_else_is_sent_as_the_model_gave_it(sent):
+    assert aim_at_devices(TOOL, sent, "Kitchen") == sent
+
+
+def test_other_tools_are_never_touched():
+    sent = {"name": "lamp"}
+    assert aim_at_devices(PLAIN, sent, "Kitchen") == sent
+    assert aim_at_devices(OURS, sent, "Kitchen") == sent
+    assert without_the_area(PLAIN, {"name": "x", "area": "y"}) is None
+
+
+def test_a_single_domain_is_given_where_the_tool_takes_one():
+    schema = json.loads(json.dumps(FINDER))
+    schema["properties"]["domain"] = {"type": "string"}
+    tool = describe_tool("home-assistant", "GetLiveContext", "", schema)
+    assert aim_at_devices(tool, {"name": "lamp"}, "Den") == {"area": "Den", "domain": "light"}
+
+
+def test_the_second_try_is_the_name_alone():
+    sent = {"name": "Reading Lamp", "area": "Kitchen", "domain": ["light"]}
+    assert without_the_area(TOOL, sent) == {"name": "Reading Lamp", "domain": ["light"]}
+
+
+@pytest.mark.parametrize(
+    "sent",
+    [
+        {"name": "Reading Lamp"},
+        {"area": "Kitchen", "domain": ["light"]},
+        {"name": " ", "area": "x"},
+    ],
+)
+def test_there_is_no_second_try_without_both_a_name_and_an_area(sent):
+    """Above all not for an area alone: that would widen it to the house."""
+    assert without_the_area(TOOL, sent) is None
+
+
+# --- through a real tool server shaped like Home Assistant's
+
+
+@pytest.fixture
+async def home(tmp_path, monkeypatch):
+    state = tmp_path / "house.json"
+    state.write_text(json.dumps(fake_home_server.HOUSE))
+    monkeypatch.setenv("HOME_STATE_FILE", str(state))
+    server = ToolServer(
+        "home-assistant", None, target=fake_home_server.build_server(), call_timeout_seconds=5,
+        connect_timeout_seconds=5, retry_seconds=30,
+    )  # fmt: skip
+    box = Toolbox(servers=[server], max_result_chars=4000)
+    await box.start(wait_seconds=5)
+
+    def calls() -> list[dict]:
+        log = tmp_path / "house.json.calls"
+        return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+    def off() -> set[str]:
+        return {
+            name for name, about in json.loads(state.read_text()).items() if about["state"] == "off"
+        }
+
+    try:
+        yield box.snapshot(), off, calls
+    finally:
+        await box.aclose()
+
+
+OFF = "home_assistant__intent_HassTurnOff"
+
+
+async def test_the_lamp_from_a_room_switches_that_rooms_light_only(home):
+    tools, off, _ = home
+    result = await tools.call(
+        OFF, '{"name": "Lamp", "area": "Bedroom", "domain": ["light"]}', room="Bedroom"
+    )
+    assert result.ok and off() == {"Bed Light"}
+
+
+async def test_the_lamp_with_no_area_uses_the_room(home):
+    tools, off, _ = home
+    result = await tools.call(OFF, '{"name": "lamp"}', room="Kitchen")
+    assert result.ok and off() == {"Kitchen Lights"}
+
+
+async def test_a_named_device_given_the_wrong_room_is_still_found(home):
+    tools, off, calls = home
+    result = await tools.call(OFF, '{"name": "Reading Lamp", "area": "Kitchen"}', room="Kitchen")
+    assert result.ok and off() == {"Reading Lamp"}
+    assert len(calls()) == 2
+
+
+async def test_a_device_that_does_not_exist_switches_nothing(home):
+    tools, off, calls = home
+    sent = '{"name": "Aquarium Heater", "area": "Kitchen", "domain": ["light"]}'
+    result = await tools.call(OFF, sent, room="Kitchen")
+    assert not result.ok and result.startswith("Error:") and off() == set()
+    # The name with the area, then the name alone, and never the area alone.
+    assert [(c["name"], c["area"]) for c in calls()] == [
+        ("Aquarium Heater", "Kitchen"),
+        ("Aquarium Heater", None),
+    ]
+
+
+async def test_a_call_that_works_is_made_once(home):
+    tools, off, calls = home
+    result = await tools.call(OFF, '{"name": "Bed Light", "area": "Bedroom"}', room="Kitchen")
+    assert result.ok and off() == {"Bed Light"} and len(calls()) == 1
+
+
+async def test_a_call_that_was_not_answered_is_not_made_again(home, monkeypatch):
+    """It may still be running: only a refusal from the server is retried."""
+    tools, _, _ = home
+    server, _tool = tools.tools[OFF]
+    made = []
+
+    async def unanswered(tool, arguments):
+        made.append(arguments)
+        return False, "the tool did not answer within 5 seconds"
+
+    monkeypatch.setattr(server, "call", unanswered)
+    result = await tools.call(OFF, '{"name": "Reading Lamp", "area": "Kitchen"}', room="Kitchen")
+    assert not result.ok and len(made) == 1
