@@ -15,6 +15,9 @@ services:
       TZ: ${TZ:?set TZ in .env}
     volumes:
       - ./homeassistant:/config
+      # The Jarvis conversation agent, straight from this repo and read-only,
+      # so Home Assistant always runs the version that is checked out.
+      - ${JARVIS_COMPONENT_DIR:-../homeassistant/custom_components/jarvis}:/config/custom_components/jarvis:ro
     ports:
       - "${BIND_ADDRESS:?set BIND_ADDRESS in .env}:${HA_PORT:?set HA_PORT in .env}:8123"
     extra_hosts:
@@ -22,6 +25,9 @@ services:
       # The ".internal" ending matters: an Ollama listening only on its own
       # machine refuses requests addressed to a name it does not recognise.
       - "ollama.internal:${OLLAMA_HOST_IP:?set OLLAMA_HOST_IP in .env}"
+      # And the orchestrator, which also runs natively, as
+      # "orchestrator.internal". The same machine unless .env says otherwise.
+      - "orchestrator.internal:${ORCHESTRATOR_HOST_IP:-host-gateway}"
     depends_on:
       - whisper
       - piper

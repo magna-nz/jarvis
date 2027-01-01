@@ -1,0 +1,27 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Jarvis",
+        "description": "Where the Jarvis orchestrator is running. Home Assistant sends what is said to it and speaks what it answers.",
+        "data": { "url": "Orchestrator address" },
+        "data_description": { "url": "For example http://orchestrator.internal:8700" }
+      },
+      "reconfigure": {
+        "title": "Jarvis orchestrator",
+        "description": "Change where the Jarvis orchestrator is running.",
+        "data": { "url": "Orchestrator address" },
+        "data_description": { "url": "For example http://orchestrator.internal:8700" }
+      }
+    },
+    "error": {
+      "invalid_url": "That is not an http or https address. It must not contain a user name, a query or a fragment.",
+      "cannot_connect": "Nothing answered at that address. Is the orchestrator running, and can Home Assistant reach it?",
+      "not_jarvis": "Something answered at that address, but it is not the Jarvis orchestrator."
+    },
+    "abort": {
+      "single_instance_allowed": "Jarvis is already set up.",
+      "reconfigure_successful": "The address was changed."
+    }
+  }
+}

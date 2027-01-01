@@ -1,7 +1,8 @@
 # Jarvis specification
 
-Status: draft. The platform and the orchestrator, with tool calling and
-per-request timings, are built; the rest is design. Items marked **(verify)** are assumptions that
+Status: draft. The platform, the orchestrator (with tool calling and
+per-request timings) and the Jarvis agent that connects Home Assistant to it
+are built; the rest is design. Items marked **(verify)** are assumptions that
 have not been tested and are tracked in [Open questions](#11-open-questions).
 
 ## 1. Summary
@@ -137,7 +138,10 @@ reply. On `qwen3:8b` that is the difference between under one second and over
 five for a one-sentence answer.
 
 - `session_id` ties follow-up utterances to the same conversation. The orchestrator expires a session after a short idle period.
-- `room` and `satellite_id` come from Home Assistant, never from the LLM.
+- `room` and `satellite_id` come from Home Assistant, never from the LLM. The room is the name of the area the puck is in, as Home Assistant spells it ("Kitchen"): the area of the puck's satellite entity, or else of its device. Text typed into Assist in a browser comes from no device and has no room.
+- The Jarvis agent sends Home Assistant's own conversation id as the `session_id`, so the two agree on what a conversation is.
+- `GET /healthz` answers `{"status": "ok", "service": "jarvis-orchestrator", ...}`. The agent's setup form accepts an address only if that is what answers there.
+- When the orchestrator does not answer, or answers with an error, the agent says a short apology aloud and logs the reason. It does not retry and does not fall back to another agent.
 - `continue_listening` asks the puck to reopen the microphone for an answer to a question Jarvis just asked.
 - A streaming variant of this endpoint is expected later so that speech can start before the full reply exists **(verify)**.
 
@@ -264,7 +268,7 @@ its own address, so moving a part means changing a host name.
 | Whisper (Wyoming) | 10300 | Uses the GPU |
 | Piper (Wyoming) | 10200 | |
 | Ollama | 11434 | Uses the GPU |
-| Orchestrator | 8700 | Runs natively with `uv` for now; joins the compose file with the conversation agent |
+| Orchestrator | 8700 | Runs natively with `uv`. Home Assistant reaches it as `orchestrator.internal`, which `deploy/compose.yaml` points at the machine running Docker unless `ORCHESTRATOR_HOST_IP` says otherwise |
 | Music Assistant | 8095 | |
 
 Every address, port and image version is in `deploy/.env`. Home Assistant

@@ -180,6 +180,9 @@ def create_app(
         does not call the LLM."""
         return {
             "status": "ok",
+            # What this is, so that a caller about to send it what is said
+            # in the house can tell it from something else at the address.
+            "service": "jarvis-orchestrator",
             "model": settings.llm_model,
             "tool_servers": toolbox.status() if toolbox is not None else {},
         }

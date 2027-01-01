@@ -1,0 +1,35 @@
+[project]
+name = "jarvis-homeassistant"
+version = "0.1.0"
+description = "The Jarvis conversation agent for Home Assistant"
+requires-python = ">=3.14.2"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "pytest-homeassistant-custom-component==0.13.375",
+    # What Home Assistant's conversation component needs; it installs these
+    # itself in a real install, but not under test.
+    "gazetteer-matcher==1.1.0",
+    "hassil==3.12.1",
+    "home-assistant-intents==2026.10.6",
+    "ruff>=0.8",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+
+[tool.uv]
+# Home Assistant pins these for itself; the test harness patches names that
+# only exist in the pinned versions.
+constraint-dependencies = ["habluetooth==7.1.2", "bleak==3.0.2"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "ASYNC"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["custom_components", "tests"]

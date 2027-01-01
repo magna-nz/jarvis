@@ -38,10 +38,53 @@ skipped when it is already done.
    the three published ports from this machine, and Ollama, Whisper and Piper
    from inside the Home Assistant container. An answer with an error status,
    such as Ollama's 403, counts as a failure.
+   It also checks whether Home Assistant can reach the orchestrator. That
+   one is allowed to be down.
 3. **Configures Home Assistant** (steps 4 to 8) by running `configure-ha.py`
    inside the Home Assistant container: creates your account, adds Whisper,
    Piper and Ollama, builds the `Jarvis` voice pipeline, and asks it a
    question to prove the whole path works.
+
+### The orchestrator
+
+Questions are meant to go through the [orchestrator](../orchestrator/README.md),
+which runs on its own, outside Docker:
+
+```bash
+cd ../orchestrator && uv run jarvis-orchestrator
+```
+
+When it is running, `setup.sh` adds the
+[Jarvis agent](../homeassistant/README.md) to Home Assistant and makes it the
+pipeline's conversation agent. The agent's code is mounted into the container
+from `homeassistant/custom_components/jarvis` in this repo. The log says
+`the answer came through the orchestrator`.
+
+When it is not running, `setup.sh` says so and puts the pipeline on the
+Ollama agent: Home Assistant asks the model directly and everything else
+works as before. Start the orchestrator and run `setup.sh` again to switch.
+A Jarvis agent added by an earlier run is kept, unused, and no agent is
+removed by switching either way.
+
+`setup.sh` only decides this when it runs. If the orchestrator stops while
+the pipeline is on the Jarvis agent, Jarvis apologises aloud when asked
+something, until the orchestrator is back or `setup.sh` is run again.
+
+| | |
+|---|---|
+| Use the orchestrator if it answers (the default) | `./setup.sh` |
+| Fail unless the orchestrator is used | `USE_ORCHESTRATOR=yes ./setup.sh` |
+| Go back to asking Ollama directly | `USE_ORCHESTRATOR=no ./setup.sh` |
+
+Home Assistant reaches the orchestrator as `orchestrator.internal`. That is
+the machine running Docker unless `ORCHESTRATOR_HOST_IP` in `.env` names
+another; `ORCHESTRATOR_PORT` is 8700 unless set. Both are optional. On Linux
+the orchestrator must also listen beyond its own machine
+(`ORCHESTRATOR_HOST=0.0.0.0` in `orchestrator/.env`, or the Docker bridge
+address); on macOS and Windows the default is enough.
+
+Every run also asks "What time is it?", which Home Assistant answers itself,
+to check that simple commands are still handled before the agent is asked.
 
 It asks once for the Home Assistant username and password you want. The
 password goes straight to Home Assistant on the script's standard input; it
@@ -94,8 +137,14 @@ last checked against 2026.11.1.
 This runs a second, throwaway stack as the Compose project `jarvis-test` on
 its own ports, with a generated account, and puts all three scripts through
 their paces: a fresh setup, running again, running after a restart, a wrong
-password, a changed model, export, and import with and without `--force`. The
-real stack is not touched, and the test stack is removed at the end.
+password, a changed model, export, and import with and without `--force`. It
+then starts a real orchestrator on its own port and checks the Jarvis agent
+end to end: a typed question reaches the orchestrator, a question from a
+device arrives with its room, a simple command never reaches it, and with
+the orchestrator stopped the pipeline goes back to Ollama and returns when
+it is started again. The real stack is not touched,
+and the test stack and the orchestrator are removed at the end. It needs `uv`
+as well as Docker and Ollama.
 
 ## 1. Configure
 
@@ -179,7 +228,10 @@ Ollama to another machine does not change what is typed here.
 
 1. **Settings → Voice assistants → Add assistant**.
 2. Name: `Jarvis`. Language: English.
-3. Conversation agent: the Ollama agent from step 6.
+3. Conversation agent: the Ollama agent from step 6. To go through the
+   orchestrator instead, add the Jarvis agent first
+   ([homeassistant/README.md](../homeassistant/README.md)) and choose
+   **Jarvis**.
 4. Turn on **Prefer handling commands locally**.
 5. Speech-to-text: **faster-whisper**.
 6. Text-to-speech: **piper**, then pick the voice.
