@@ -13,12 +13,15 @@
 # [servers.home-assistant]
 # url = "http://localhost:8123/api/mcp"
 # # The NAME of an environment variable that holds the access token.
-# # The token itself never goes in this file.
+# # The token itself never goes in this file, and not in the url either.
+# # Export the variable where the orchestrator runs; .env is not read for it.
 # token_env = "HA_TOKEN"
 
 # A server started as a local process and spoken to over stdin and stdout.
 # [servers.reminders]
 # command = "jarvis-tool-reminders"
 # args = []
+# # The process gets PATH, HOME and a few like them, plus these. It does not
+# # inherit the orchestrator's environment.
 # env = { LOG_LEVEL = "warning" }
 # cwd = "/path/to/run/it/in"

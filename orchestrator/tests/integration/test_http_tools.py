@@ -60,7 +60,11 @@ def start_http_tool_server(port: int) -> subprocess.Popen:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
-    wait_for_port(port, process)
+    try:
+        wait_for_port(port, process)
+    except BaseException:
+        stop(process)
+        raise
     return process
 
 

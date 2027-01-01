@@ -100,36 +100,39 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         owned = None
-        if llm is None:
-            owned = OpenAICompatibleLLM(
-                settings.llm_base_url,
-                settings.llm_model,
-                api_key=settings.llm_api_key,
-                timeout_seconds=settings.llm_timeout_seconds,
-                reasoning_effort=settings.llm_reasoning_effort,
-            )
-        sessions = SessionStore(
-            idle_seconds=settings.session_idle_seconds,
-            max_exchanges=settings.session_max_exchanges,
-            max_count=settings.session_max_count,
-        )
-        if toolbox is not None:
-            await toolbox.start(wait_seconds=settings.tool_connect_timeout_seconds)
-            log.info("tool servers: %s", toolbox.status() or "none")
-        app.state.orchestrator = Orchestrator(
-            llm or owned,
-            sessions,
-            tools=tools or toolbox,
-            max_tool_calls=settings.max_tool_calls_per_turn,
-            now=now,
-        )
-        # The host only: the address may carry a user name and password.
-        log.info(
-            "orchestrator ready: model=%s at %s",
-            settings.llm_model,
-            httpx.URL(settings.llm_base_url).host,
-        )
+        # Everything from here is inside the try, so a start that fails or is
+        # cancelled part-way still closes what it opened.
         try:
+            if llm is None:
+                owned = OpenAICompatibleLLM(
+                    settings.llm_base_url,
+                    settings.llm_model,
+                    api_key=settings.llm_api_key,
+                    timeout_seconds=settings.llm_timeout_seconds,
+                    reasoning_effort=settings.llm_reasoning_effort,
+                )
+            sessions = SessionStore(
+                idle_seconds=settings.session_idle_seconds,
+                max_exchanges=settings.session_max_exchanges,
+                max_count=settings.session_max_count,
+            )
+            if toolbox is not None:
+                await toolbox.start(wait_seconds=settings.tool_connect_timeout_seconds)
+                log.info("tool servers: %s", toolbox.status() or "none")
+            app.state.orchestrator = Orchestrator(
+                llm or owned,
+                sessions,
+                tools=tools or toolbox,
+                max_tool_calls=settings.max_tool_calls_per_turn,
+                turn_timeout_seconds=settings.turn_timeout_seconds,
+                now=now,
+            )
+            # The host only: the address may carry a user name and password.
+            log.info(
+                "orchestrator ready: model=%s at %s",
+                settings.llm_model,
+                httpx.URL(settings.llm_base_url).host,
+            )
             yield
         finally:
             if toolbox is not None:

@@ -176,10 +176,9 @@ async def test_arguments_sent_as_an_object_and_a_missing_id_are_accepted():
     reply = await client(lambda r: httpx.Response(200, json=tool_reply(raw, raw))).complete(
         MESSAGES, TOOLS
     )
-    assert [(c.id, c.arguments) for c in reply.tool_calls] == [
-        ("call_0", '{"state": "on"}'),
-        ("call_1", '{"state": "on"}'),
-    ]
+    assert [c.arguments for c in reply.tool_calls] == ['{"state": "on"}'] * 2
+    first, second = (c.id for c in reply.tool_calls)
+    assert first and second and first != second
 
 
 async def test_an_empty_tool_call_list_is_an_ordinary_answer():

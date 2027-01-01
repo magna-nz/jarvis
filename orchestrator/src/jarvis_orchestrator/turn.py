@@ -4,6 +4,7 @@ The LLM may ask for tools on the way: each is run, its result goes back to
 the LLM, and that repeats until the LLM answers in words.
 """
 
+import asyncio
 import logging
 import re
 from collections.abc import Callable
@@ -11,7 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from .llm import LLM, LLMError, Message
+from .llm import LLM, LLMError, LLMUnavailable, Message
 from .prompt import build_system_prompt
 from .sessions import SessionStore
 from .tools import Tools
@@ -70,12 +71,14 @@ class Orchestrator:
         *,
         tools: Tools | None = None,
         max_tool_calls: int = 5,
+        turn_timeout_seconds: float = 120.0,
         now: Callable[[], datetime] = datetime.now,
     ) -> None:
         self._llm = llm
         self._sessions = sessions
         self._tools = tools
         self._max_tool_calls = max_tool_calls
+        self._turn_timeout_seconds = turn_timeout_seconds
         self._now = now
 
     async def converse(
@@ -97,7 +100,15 @@ class Orchestrator:
                 *session.history,
                 {"role": "user", "content": text},
             ]
-            reply, calls_made = await self._run(messages, specs, room)
+            try:
+                # Each LLM call and each tool call has its own limit; this one
+                # is on all of them together.
+                async with asyncio.timeout(self._turn_timeout_seconds):
+                    reply, calls_made = await self._run(messages, specs, room)
+            except TimeoutError as error:
+                raise LLMUnavailable(
+                    f"the request took longer than {self._turn_timeout_seconds:g} seconds"
+                ) from error
             # Only what was said and what was answered is remembered. The
             # tool traffic in between is not needed to follow the conversation.
             self._sessions.record(session, text, reply)
@@ -116,6 +127,9 @@ class Orchestrator:
         """Asks the LLM, runs the tools it wants, and repeats until it answers
         in words. Returns the reply and how many tool calls were made."""
         calls_made = 0
+        # A server may connect while the LLM is thinking. Only what was
+        # offered at the start of the turn may be called in it.
+        allowed = {spec["function"]["name"] for spec in specs}
         while True:
             # Once the limit is reached the tools are withdrawn, so the next
             # answer has to be words. Each round with tools makes at least one
@@ -138,6 +152,9 @@ class Orchestrator:
                     result = (
                         "Error: too many tool calls for one request. Answer with what you have."
                     )
+                elif call.name not in allowed:
+                    calls_made += 1
+                    result = f"Error: there is no tool called {call.name[:80]!r}."
                 else:
                     calls_made += 1
                     result = await self._tools.call(call.name, call.arguments, room=room)

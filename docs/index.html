@@ -199,7 +199,7 @@ sequenceDiagram
 <p>The prompt asks for replies written for the ear: one or two short sentences, no lists, no markup. The model's reasoning is switched off, because a spoken answer cannot wait for it. On the current model that is the difference between under one second and over five.</p>
 
 <h3>When the LLM fails</h3>
-<p>If the LLM cannot be reached or is too slow, the orchestrator answers 503; if the LLM returns an error or nothing usable, 502. A failed turn is not added to the conversation, so the same thing can simply be asked again.</p>
+<p>If the LLM cannot be reached or is too slow, the orchestrator answers 503; if the LLM returns an error or nothing usable, 502. A failed turn is not added to the conversation, so the same thing can simply be asked again. One caution: if a tool had already acted before the turn failed, asking again acts again.</p>
 
 <h3>How it is tested</h3>
 <p>Three groups of tests. Unit tests cover each part alone. Integration tests run the real service over real HTTP against a stand-in LLM server, covering follow-ups, expiry, errors, timeouts and several rooms at once. Both run on every pull request. A third group runs the same service against the real model and is run by hand, since it needs one.</p>
@@ -270,6 +270,9 @@ curl -s localhost:8700/v1/converse \
 
 <h3>When a tool server is down</h3>
 <p>It costs its own tools and nothing else. The orchestrator starts without it, tries it again every thirty seconds, and offers its tools once it answers. One that dies while running is reconnected the same way. A tool that fails, or takes more than ten seconds, becomes an error message that goes back to the LLM, which says what went wrong.</p>
+
+<h3>Trust and secrets</h3>
+<p>A tool server's token is named by an environment variable and never written in the file or in an address. A tool server started as a process does not inherit the orchestrator's environment, so one server cannot read another's token. What a tool returns is passed to the LLM, which is told not to take instructions from it; that lowers the risk without removing it, so only tool servers you trust belong in the file.</p>
 
 <h3>How it is tested</h3>
 <p>Integration tests connect the real orchestrator to a real, small tool server, once as a local process and once over HTTP, with a stand-in LLM asking for tools. Live tests give the real model that tool server: it has to look something up, switch a lamp in the right room, and explain a tool that failed.</p>

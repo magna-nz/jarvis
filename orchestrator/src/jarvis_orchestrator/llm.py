@@ -6,6 +6,7 @@ POST {base_url}/chat/completions must work (SPEC.md, section 5.2).
 
 import asyncio
 import json
+import uuid
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -194,7 +195,8 @@ def _tool_calls(raw: object) -> list[ToolCall]:
     if not isinstance(raw, list) or len(raw) > MAX_TOOL_CALLS_PER_REPLY:
         raise LLMError("the LLM's tool calls were not usable")
     calls: list[ToolCall] = []
-    for number, item in enumerate(raw):
+    seen: set[str] = set()
+    for item in raw:
         function = item.get("function") if isinstance(item, dict) else None
         name = function.get("name") if isinstance(function, dict) else None
         if not isinstance(name, str) or not name:
@@ -209,7 +211,10 @@ def _tool_calls(raw: object) -> list[ToolCall]:
             except (TypeError, ValueError) as error:
                 raise LLMError("the LLM's tool calls were not usable") from error
         call_id = item.get("id")
-        if not isinstance(call_id, str) or not call_id:
-            call_id = f"call_{number}"
+        if not isinstance(call_id, str) or not call_id or call_id in seen:
+            # Missing, or the same as an earlier one: each result has to be
+            # matched to exactly one call.
+            call_id = f"call_{uuid.uuid4().hex[:12]}"
+        seen.add(call_id)
         calls.append(ToolCall(id=call_id, name=name, arguments=arguments))
     return calls

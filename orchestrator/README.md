@@ -56,7 +56,8 @@ a turn (`"error": "busy"`).
 Every error, 422 included, carries
 `{"error": "<code>", "message": "<what happened>"}`. A failed turn
 is not added to the conversation, so the same question can simply be asked
-again.
+again. One caution: if a tool had already acted before the turn failed, asking
+again acts again.
 
 `GET /healthz` says the service is up. It does not call the LLM.
 
@@ -79,7 +80,9 @@ Environment variables, or a `.env` file in this directory (copy
 | `SESSION_MAX_COUNT` | `1000` | Conversations held at once; the longest idle is dropped to make room |
 | `MAX_TEXT_LENGTH` | `2000` | Longest `text` accepted, in characters |
 
-`LLM_TIMEOUT_SECONDS` is a limit on the whole answer, not on each read.
+`LLM_TIMEOUT_SECONDS` is a limit on one whole answer from the LLM, not on each
+read. A request that uses tools asks the LLM more than once; the limit on the
+whole request is `TURN_TIMEOUT_SECONDS`.
 
 The platform's `deploy/.env` and this configuration are separate. Moving the
 model to another machine means changing `OLLAMA_HOST_IP` there for Home
@@ -109,6 +112,17 @@ command = "jarvis-tool-reminders"
 Everything here is on your own machines: HTTP is only how two local programs
 talk.
 
+Secrets:
+
+- A token is read from the environment variable `token_env` names. That
+  variable must be exported where the orchestrator runs; it is **not** read
+  from `orchestrator/.env`.
+- A `url` may not carry a user name, password or query string, so a token
+  cannot end up in a log line.
+- A server started with `command` does not inherit the orchestrator's
+  environment, which holds the LLM key and other servers' tokens. It gets
+  `PATH`, `HOME` and a few like them, plus whatever its own `env` lists.
+
 How it behaves:
 
 - **At start** it connects to every server and reads its tool list. Each tool
@@ -118,12 +132,23 @@ How it behaves:
   there is thrown away.
 - **A server that is down** costs its own tools and nothing else. It is tried
   again every `TOOL_RETRY_SECONDS`; `GET /healthz` shows which are connected.
-  A server that dies mid-run is reconnected the same way.
+  A server that dies mid-run is reconnected the same way. A connected server
+  is asked for its tool list again on the same interval, which notices one
+  that died while idle and picks up tools it has added or removed.
+- **A tool that cannot be offered** is skipped with a warning in the log: one
+  whose full name is over 64 characters, or whose argument schema is over
+  8000 characters or is not valid JSON.
 - **A tool that fails**, is unknown, is given bad arguments or takes longer
   than `TOOL_TIMEOUT_SECONDS` produces an error message that goes back to the
   LLM, which tells the person what went wrong. The request still succeeds.
 - **A limit** of `MAX_TOOL_CALLS_PER_TURN` calls per request. After that the
-  LLM is asked once more for an answer with the tools withdrawn.
+  LLM is asked once more for an answer with the tools withdrawn. The whole
+  request, every LLM call and tool call together, has `TURN_TIMEOUT_SECONDS`;
+  past that it is a 503.
+- **Only what was offered** at the start of a request can be called in it.
+- **Trust.** What a tool returns goes to the LLM, and the prompt tells the LLM
+  not to take instructions from it. That is a request to the model, not a
+  guarantee: only connect tool servers you trust.
 - **Memory.** Only what was said and what was answered is kept in the
   conversation, not the tool calls in between.
 - **A mistake in the file** stops the orchestrator at start with the reason.
@@ -132,6 +157,7 @@ How it behaves:
 |---|---|---|
 | `TOOLS_CONFIG` | empty | The tool server file. Empty means `tools.toml` here if it exists |
 | `MAX_TOOL_CALLS_PER_TURN` | `5` | |
+| `TURN_TIMEOUT_SECONDS` | `120` | For one whole request |
 | `TOOL_TIMEOUT_SECONDS` | `10` | For one tool call |
 | `TOOL_CONNECT_TIMEOUT_SECONDS` | `10` | For connecting, and for waiting at start |
 | `TOOL_RETRY_SECONDS` | `30` | Before a server that is down is tried again |

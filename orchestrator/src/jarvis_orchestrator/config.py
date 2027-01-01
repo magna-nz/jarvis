@@ -44,6 +44,8 @@ class Settings(BaseSettings):
     tools_config: str = ""
     # The most tool calls one request may make before the LLM must answer.
     max_tool_calls_per_turn: int = Field(default=5, ge=1, le=50)
+    # How long one request may take in all: every LLM call and tool call.
+    turn_timeout_seconds: float = Field(default=120.0, gt=0, allow_inf_nan=False)
     # How long one tool call may take.
     tool_timeout_seconds: float = Field(default=10.0, gt=0, allow_inf_nan=False)
     # How long connecting to a tool server may take, and how long the

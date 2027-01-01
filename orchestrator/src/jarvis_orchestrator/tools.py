@@ -8,6 +8,7 @@ and nothing else.
 
 import asyncio
 import copy
+import dataclasses
 import json
 import logging
 import os
@@ -17,8 +18,16 @@ from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, Protocol
+from urllib.parse import urlsplit
 
-from mcp import Client, ConnectionClosedError, MCPError, StdioServerParameters
+from mcp import (
+    Client,
+    ConnectionClosedError,
+    MCPError,
+    SessionNotFoundError,
+    StdioServerParameters,
+)
+from mcp.client.stdio import get_default_environment
 from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
@@ -58,14 +67,33 @@ class ServerConfig(BaseModel):
 
     @model_validator(mode="after")
     def _one_kind(self) -> "ServerConfig":
-        if bool(self.command) == bool(self.url):
+        # None of these messages repeats a value: a token pasted into the
+        # wrong place must not end up in a log.
+        command = (self.command or "").strip()
+        url = (self.url or "").strip()
+        if bool(command) == bool(url):
             raise ValueError("needs exactly one of 'command' or 'url'")
-        if self.url:
-            if not self.url.startswith(("http://", "https://")):
+        if self.token_env is not None and not _ENV_NAME.match(self.token_env):
+            raise ValueError(
+                "'token_env' must be the name of an environment variable, not the token itself"
+            )
+        if url:
+            if not url.startswith(("http://", "https://")):
                 raise ValueError("'url' must start with http:// or https://")
+            try:
+                parts = urlsplit(url)
+                _ = parts.port
+            except ValueError:
+                raise ValueError("'url' is not a usable address") from None
+            if not parts.hostname:
+                raise ValueError("'url' must name a host")
+            if parts.username or parts.password:
+                raise ValueError("'url' must not contain a user name or password; use 'token_env'")
+            if "?" in url or "#" in url:
+                raise ValueError("'url' must not have a query or a fragment; use 'token_env'")
             if self.args or self.env or self.cwd:
                 raise ValueError("'args', 'env' and 'cwd' only go with 'command'")
-        elif self.token_env:
+        elif self.token_env is not None:
             raise ValueError("'token_env' only goes with 'url'")
         return self
 
@@ -75,6 +103,13 @@ class ServerConfig(BaseModel):
 
 
 _SERVER_NAME = re.compile(r"^[a-z][a-z0-9-]{0,30}$")
+_ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
+
+# The keywords that let a JSON Schema say more about the same object.
+_COMPOSING = ("allOf", "anyOf", "oneOf")
+# A tool whose argument schema is longer than this as JSON is not offered: it
+# would crowd everything else out of a small model's context.
+_MAX_SCHEMA_CHARS = 8000
 
 
 def load_server_configs(path: Path) -> dict[str, ServerConfig]:
@@ -84,6 +119,8 @@ def load_server_configs(path: Path) -> dict[str, ServerConfig]:
             data = tomllib.load(file)
     except OSError as error:
         raise ToolConfigError(f"{path}: cannot be read: {error.strerror or error}") from error
+    except UnicodeDecodeError as error:
+        raise ToolConfigError(f"{path}: not valid UTF-8 text") from error
     except tomllib.TOMLDecodeError as error:
         raise ToolConfigError(f"{path}: not valid TOML: {error}") from error
 
@@ -150,22 +187,19 @@ def describe_tool(
     parameters = copy.deepcopy(schema) if isinstance(schema, dict) else {}
     if parameters.get("type") != "object":
         parameters = {"type": "object", "properties": {}}
-    properties = parameters.get("properties")
-    if not isinstance(properties, dict):
-        properties = parameters["properties"] = {}
-    required = parameters.get("required")
-    required = [r for r in required if isinstance(r, str)] if isinstance(required, list) else []
+    if not isinstance(parameters.get("properties"), dict):
+        parameters["properties"] = {}
 
     # The room is known from where the request came from. The LLM is not
     # shown the argument, so it cannot guess one.
-    takes_room = ROOM_ARGUMENT in properties
-    properties.pop(ROOM_ARGUMENT, None)
-    room_required = ROOM_ARGUMENT in required
-    required = [r for r in required if r != ROOM_ARGUMENT]
-    if required:
-        parameters["required"] = required
-    else:
-        parameters.pop("required", None)
+    takes_room, room_required = _remove_room(parameters, depth=0)
+
+    try:
+        as_json = json.dumps(parameters, allow_nan=False)
+    except (TypeError, ValueError, RecursionError):
+        return None  # something JSON cannot carry, such as an infinite number
+    if len(as_json) > _MAX_SCHEMA_CHARS:
+        return None
 
     return Tool(
         name=name,
@@ -176,6 +210,41 @@ def describe_tool(
         takes_room=takes_room,
         room_required=room_required,
     )
+
+
+def _remove_room(schema: dict[str, Any], *, depth: int) -> tuple[bool, bool]:
+    """Takes the room argument out of a schema, wherever it declares it.
+
+    A schema can declare an argument directly or inside allOf, anyOf or oneOf.
+    Returns whether the room was declared at all, and whether it was required.
+    A field called room inside some other argument is not touched.
+    """
+    declared = required_here = False
+    properties = schema.get("properties")
+    if isinstance(properties, dict) and ROOM_ARGUMENT in properties:
+        del properties[ROOM_ARGUMENT]
+        declared = True
+    required = schema.get("required")
+    if isinstance(required, list):
+        if ROOM_ARGUMENT in required:
+            required_here = True
+        kept = [name for name in required if isinstance(name, str) and name != ROOM_ARGUMENT]
+        if kept:
+            schema["required"] = kept
+        else:
+            del schema["required"]
+    elif required is not None:
+        del schema["required"]
+    if depth < 8:
+        for keyword in _COMPOSING:
+            parts = schema.get(keyword)
+            if isinstance(parts, list):
+                for part in parts:
+                    if isinstance(part, dict):
+                        inner_declared, inner_required = _remove_room(part, depth=depth + 1)
+                        declared = declared or inner_declared
+                        required_here = required_here or inner_required
+    return declared or required_here, required_here
 
 
 class Tools(Protocol):
@@ -212,6 +281,8 @@ class ToolServer:
         call_timeout_seconds: float,
         connect_timeout_seconds: float,
         retry_seconds: float,
+        ping_seconds: float | None = None,
+        close_seconds: float = 10.0,
         target: Any = None,
     ) -> None:
         self.name = name
@@ -221,6 +292,10 @@ class ToolServer:
         self._call_timeout = call_timeout_seconds
         self._connect_timeout = connect_timeout_seconds
         self._retry_seconds = retry_seconds
+        # How often an idle connection is checked, so a server that died
+        # while nothing was calling it is noticed and reconnected.
+        self._ping_seconds = ping_seconds if ping_seconds is not None else retry_seconds
+        self._close_seconds = close_seconds
         self._connection: _Connection | None = None
         self._attempted = asyncio.Event()
         self._broken = asyncio.Event()
@@ -244,10 +319,20 @@ class ToolServer:
 
     async def aclose(self) -> None:
         task, self._task = self._task, None
-        if task is not None:
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
         self._connection = None
+        if task is None:
+            return
+        # One cancel, then a bounded wait. A second cancel would interrupt the
+        # MCP library while it is shutting a child process down, and a server
+        # that will not let go must not hold up the orchestrator's own exit.
+        task.cancel()
+        _, still_closing = await asyncio.wait({task}, timeout=self._close_seconds)
+        if still_closing:
+            log.warning(
+                "tool server %s did not close within %gs; leaving it",
+                self.name,
+                self._close_seconds,
+            )
 
     async def _run(self) -> None:
         # An MCP connection must be opened and closed by the same task, so
@@ -286,25 +371,54 @@ class ToolServer:
             self.last_error = None
             self._attempted.set()
             log.info("tool server %s connected: %d tools", self.name, len(tools))
-            await self._broken.wait()
+            while not self._broken.is_set():
+                try:
+                    async with asyncio.timeout(self._ping_seconds):
+                        await self._broken.wait()
+                except TimeoutError:
+                    await self._check(client)
 
-    async def _open(self, stack: AsyncExitStack) -> Client:
+    async def _check(self, client: Any) -> None:
+        """Asks an idle server for its tools again.
+
+        This notices a server that has died, by raising, and picks up tools
+        the server has added or removed. A server that is merely slow or
+        refuses is left alone: only a connection that is certainly gone is
+        worth dropping.
+        """
+        try:
+            async with asyncio.timeout(self._call_timeout):
+                tools = await self._list_tools(client)
+        except (ConnectionClosedError, SessionNotFoundError):
+            raise
+        except (TimeoutError, MCPError):
+            return
+        if self._connection is not None:
+            self._connection.tools = tools
+
+    def _stdio_parameters(self) -> StdioServerParameters:
+        config = self._config
+        assert config is not None and config.command is not None
+        return StdioServerParameters(
+            command=config.command.strip(),
+            args=config.args,
+            # Not the orchestrator's whole environment, which holds its own
+            # keys and other servers' tokens: only the few variables a
+            # program needs to start, plus what the file gives this server.
+            env={**get_default_environment(), **config.env},
+            cwd=config.cwd,
+        )
+
+    async def _open(self, stack: AsyncExitStack) -> Any:
         if self._target is not None:
-            return Client(self._target)
+            # Tests pass a stand-in client, or a server to reach in-process.
+            if hasattr(self._target, "list_tools") and hasattr(self._target, "__aenter__"):
+                return self._target
+            return Client(self._target, validate_tool_results=False)
         config = self._config
         assert config is not None
         if config.transport == "stdio":
-            assert config.command is not None
-            return Client(
-                StdioServerParameters(
-                    command=config.command,
-                    args=config.args,
-                    # The server gets the orchestrator's environment plus its
-                    # own additions, so PATH and the like still work.
-                    env={**os.environ, **config.env},
-                    cwd=config.cwd,
-                )
-            )
+            return Client(self._stdio_parameters(), validate_tool_results=False)
         assert config.url is not None
         headers = {}
         if config.token_env:
@@ -315,9 +429,14 @@ class ToolServer:
         # This HTTP client is ours, so it is ours to close: the stack does
         # that when the connection ends.
         http_client = await stack.enter_async_context(create_mcp_http_client(headers=headers))
-        return Client(streamable_http_client(config.url, http_client=http_client))
+        # Results are passed to the LLM as text, so whether one matches the
+        # schema its tool declared does not matter here.
+        return Client(
+            streamable_http_client(config.url.strip(), http_client=http_client),
+            validate_tool_results=False,
+        )
 
-    async def _list_tools(self, client: Client) -> dict[str, Tool]:
+    async def _list_tools(self, client: Any) -> dict[str, Tool]:
         tools: dict[str, Tool] = {}
         cursor: str | None = None
         while True:
@@ -326,8 +445,12 @@ class ToolServer:
                 tool = describe_tool(
                     self.name, remote.name, remote.description, remote.input_schema
                 )
-                if tool is None or tool.name in tools:
-                    log.warning("tool server %s: tool %r cannot be offered", self.name, remote.name)
+                if tool is not None and tool.name in tools:
+                    tool = _renamed(tool, tools)
+                if tool is None:
+                    log.warning(
+                        "tool server %s: tool %r cannot be offered", self.name, remote.name[:80]
+                    )
                     continue
                 tools[tool.name] = tool
                 if len(tools) >= _MAX_TOOLS_PER_SERVER:
@@ -349,7 +472,8 @@ class ToolServer:
                 result = await connection.client.call_tool(tool.remote_name, arguments)
         except TimeoutError:
             return False, f"the tool did not answer within {self._call_timeout:g} seconds"
-        except ConnectionClosedError as error:
+        except (ConnectionClosedError, SessionNotFoundError) as error:
+            # The server has forgotten this session, or has gone.
             return self._lost(error)
         except MCPError as error:
             # The server answered, with a refusal. The connection is fine.
@@ -364,6 +488,16 @@ class ToolServer:
         self._connection = None
         self._broken.set()
         return False, f"the {self.name} tools are not available right now"
+
+
+def _renamed(tool: Tool, taken: dict[str, Tool]) -> Tool | None:
+    """Two tools of one server can differ only in characters the API does not
+    allow in a name. The later one gets a number on the end."""
+    for number in range(2, 100):
+        name = f"{tool.name}_{number}"
+        if name not in taken:
+            return dataclasses.replace(tool, name=name) if _NAME_OK.match(name) else None
+    return None
 
 
 def _result_text(result: Any) -> str:
@@ -388,7 +522,7 @@ def _one_line(error: BaseException) -> str:
 class Toolbox:
     """Every tool server, as one set of tools."""
 
-    servers: list[ToolServer] = field(default_factory=list)
+    servers: list[Any] = field(default_factory=list)
     max_result_chars: int = 4000
 
     @classmethod
@@ -421,10 +555,13 @@ class Toolbox:
         """
         for server in self.servers:
             server.start()
-        if self.servers:
-            attempts = [asyncio.ensure_future(server.first_attempt()) for server in self.servers]
-            _, late = await asyncio.wait(attempts, timeout=wait_seconds)
-            for attempt in late:
+        if not self.servers:
+            return
+        attempts = [asyncio.ensure_future(server.first_attempt()) for server in self.servers]
+        try:
+            await asyncio.wait(attempts, timeout=wait_seconds)
+        finally:
+            for attempt in attempts:
                 attempt.cancel()
 
     async def aclose(self) -> None:
@@ -452,7 +589,9 @@ class Toolbox:
             return f"Error: there is no tool called {name[:80]!r}."
         server, tool = found
         try:
-            parsed = json.loads(arguments) if arguments.strip() else {}
+            parsed = json.loads(arguments, parse_constant=_not_json) if arguments.strip() else {}
+            # An escaped half of a surrogate pair parses, but is not text.
+            json.dumps(parsed, ensure_ascii=False).encode("utf-8")
         except (ValueError, RecursionError):
             return "Error: the arguments were not valid JSON."
         if not isinstance(parsed, dict):
@@ -469,7 +608,11 @@ class Toolbox:
                 )
 
         worked, text = await server.call(tool, parsed)
-        text = text[: self.max_result_chars]
-        if worked:
-            return text or "Done."
-        return f"Error: {text or 'the tool failed'}"
+        if not worked:
+            text = f"Error: {text or 'the tool failed'}"
+        return text[: self.max_result_chars] or "Done."
+
+
+def _not_json(constant: str) -> Any:
+    """NaN and Infinity are accepted by Python's parser but are not JSON."""
+    raise ValueError(f"{constant} is not JSON")

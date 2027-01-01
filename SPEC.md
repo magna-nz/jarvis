@@ -124,7 +124,8 @@ cannot be reached or does not answer in time the response is a 503; if it
 answers with an error or nothing usable, a 502. A 503 is also the answer when
 every conversation allowed is in the middle of a turn. Every error carries
 `{"error": "<code>", "message": "<what happened>"}`, and a failed turn is not
-added to the conversation, so the same thing can be asked again.
+added to the conversation, so the same thing can be asked again. If a tool had
+already acted before the turn failed, asking again acts again.
 
 The orchestrator sends the API's standard `reasoning_effort` field, set to
 `none` by default, so that a reasoning model does not think before a spoken
@@ -157,7 +158,14 @@ holds its token. Each tool is offered to the LLM as `<server>__<tool>`.
   costs its own tools and nothing else, at start or later.
 - A request may make at most five tool calls (`MAX_TOOL_CALLS_PER_TURN`). Then
   the tools are withdrawn and the LLM must answer.
-- One tool call may take ten seconds (`TOOL_TIMEOUT_SECONDS`).
+- One tool call may take ten seconds (`TOOL_TIMEOUT_SECONDS`), and one whole
+  request two minutes (`TURN_TIMEOUT_SECONDS`).
+- Only tools offered at the start of a request can be called in it.
+- A tool server started as a process does not inherit the orchestrator's
+  environment, and a server's address may not carry credentials.
+- Tool results are untrusted text. The prompt tells the LLM not to take
+  instructions from them, which reduces the risk and does not remove it: a tool
+  server is trusted to the extent of everything the other tools can do.
 - Only the words of a conversation are remembered between turns, not the tool
   calls.
 
