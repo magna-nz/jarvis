@@ -38,11 +38,16 @@ def test_converse_matches_the_spec():
     with client(FakeLLM("Showers in the morning, clearing by lunch.")) as http:
         response = http.post("/v1/converse", json=body)
     assert response.status_code == 200
-    assert response.json() == {
+    answer = response.json()
+    timings = answer.pop("timings")
+    assert answer == {
         "reply": "Showers in the morning, clearing by lunch.",
         "session_id": "01JCX4",
         "continue_listening": False,
     }
+    assert set(timings) == {"total_ms", "llm_ms", "tool_ms"}
+    assert all(type(value) is int and value >= 0 for value in timings.values())
+    assert timings["llm_ms"] <= timings["total_ms"] and timings["tool_ms"] == 0
 
 
 def test_only_text_is_required_and_a_session_id_is_made():
@@ -128,12 +133,12 @@ def test_text_over_the_limit_is_refused_without_calling_the_llm():
 
 
 def test_an_unreachable_llm_is_a_503():
-    with client(FakeLLM(LLMUnavailable("the LLM could not be reached: refused"))) as http:
+    with client(FakeLLM(LLMUnavailable("the LLM could not be reached (ConnectError)"))) as http:
         response = http.post("/v1/converse", json={"text": "hi"})
     assert response.status_code == 503
     assert response.json() == {
         "error": "llm_unavailable",
-        "message": "the LLM could not be reached: refused",
+        "message": "the LLM could not be reached (ConnectError)",
     }
 
 

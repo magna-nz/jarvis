@@ -198,6 +198,10 @@ sequenceDiagram
 <p>A request may make at most five tool calls. After that the tools are withdrawn and the LLM has to answer with what it has. Only the words of a conversation are remembered, not the tool calls in between.</p>
 <p>The prompt asks for replies written for the ear: one or two short sentences, no lists, no markup. The model's reasoning is switched off, because a spoken answer cannot wait for it. On the current model that is the difference between under one second and over five.</p>
 
+<h3>Where the time goes</h3>
+<p>Every request the orchestrator takes on writes one log line saying where its time went: the total, the time in the LLM and how many times it was asked, each tool call with its name and its time, and any time spent waiting for an earlier request in the same conversation. A failed request is logged too. What was said and what was answered are never logged, only how long they were. The same totals come back with the reply.</p>
+<p><code>jarvis ask</code> sends a request from a terminal and prints the reply and its timings, so the orchestrator can be tried and timed without Home Assistant. With no text it is a conversation, one line at a time.</p>
+
 <h3>When the LLM fails</h3>
 <p>If the LLM cannot be reached or is too slow, the orchestrator answers 503; if the LLM returns an error or nothing usable, 502. A failed turn is not added to the conversation, so the same thing can simply be asked again. One caution: if a tool had already acted before the turn failed, asking again acts again.</p>
 
@@ -217,21 +221,30 @@ sequenceDiagram
 <div class="codeblock"><div class="cb-head"><span class="cb-title">response</span><span class="cb-lang">json</span></div><pre><code class="language-json">{
   "reply": "Done.",
   "session_id": "01JCX4...",
-  "continue_listening": false
+  "continue_listening": false,
+  "timings": { "total_ms": 912, "llm_ms": 850, "tool_ms": 41 }
 }</code></pre></div>
 <p class="rail-note">The contract. Only <code>text</code> is required. <code>continue_listening</code> reopens the microphone when Jarvis has just asked you something; nothing asks yet, so it is always false. The lamp is illustrative: no device is connected yet.</p>
 <div class="codeblock"><div class="cb-head"><span class="cb-title">try it · works today</span><span class="cb-lang">bash</span></div><pre><code class="language-bash">cd orchestrator
 uv run jarvis-orchestrator
 
 # in another terminal
-curl -s localhost:8700/v1/converse \
-  -H 'content-type: application/json' \
-  -d '{"text": "What is the capital of France?"}'</code></pre></div>
-<div class="codeblock"><div class="cb-head"><span class="cb-title">reply</span><span class="cb-lang">json</span></div><pre><code class="language-json">{
-  "reply": "The capital of France is Paris.",
-  "session_id": "5b1c...",
-  "continue_listening": false
-}</code></pre></div></div>
+uv run jarvis ask "What is the capital of France?"</code></pre></div>
+<div class="codeblock"><div class="cb-head"><span class="cb-title">reply</span><span class="cb-lang">text</span></div><pre><code class="language-text">Paris.
+  0.84 s (LLM 0.84 s)</code></pre></div>
+<div class="codeblock"><div class="cb-head"><span class="cb-title">the log line for a request that used a tool</span><span class="cb-lang">json</span></div><pre><code class="language-json">turn {
+  "outcome": "ok",
+  "room": "kitchen",
+  "total_ms": 1870,
+  "wait_ms": 0,
+  "llm_ms": 1862,
+  "llm_calls": 2,
+  "tool_ms": 7,
+  "tools": [
+    { "name": "demo__set_lamp", "ms": 7, "ok": true }
+  ]
+}</code></pre></div>
+<p class="rail-note">One line in the real log; spread out here to read, with a few fields left out.</p></div>
 </div>
 
 <div class="row row-wide">
@@ -487,7 +500,7 @@ OLLAMA_HOST_IP=192.168.1.20</code></pre></div>
 <tr><td><strong>5. Whole house</strong><br><em>Later</em></td><td>More pucks; follow-up without the wake word.</td><td>Each request acts in its own room.</td></tr>
 <tr><td><strong>6. Later</strong><br><em>Not planned</em></td><td>Knowledge tools, memory across conversations, Mac migration, a push-to-talk phone app.</td><td>To be specified.</td></tr>
 </tbody></table></div>
-<p>Slice 1 is in progress: the platform and the orchestrator, with tool calling, are built. Next is the Jarvis agent that connects Home Assistant to the orchestrator, then Home Assistant's own tools. The work behind each slice is tracked in <a href="https://github.com/magna-nz/jarvis/blob/main/FEATURES.md"><code>FEATURES.md</code></a> and the GitHub issues.</p>
+<p>Slice 1 is in progress: the platform and the orchestrator, with tool calling and per-request timings, are built. Next is the Jarvis agent that connects Home Assistant to the orchestrator, then Home Assistant's own tools. The work behind each slice is tracked in <a href="https://github.com/magna-nz/jarvis/blob/main/FEATURES.md"><code>FEATURES.md</code></a> and the GitHub issues.</p>
 </div>
 <div class="rail"></div>
 </div>

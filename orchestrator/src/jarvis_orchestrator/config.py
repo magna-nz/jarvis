@@ -4,6 +4,7 @@ Every value has a default that works with everything on one machine, so the
 orchestrator starts with no configuration at all next to a local Ollama.
 """
 
+from typing import Literal
 from urllib.parse import urlsplit
 
 import httpx
@@ -14,6 +15,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
+    # "debug" also logs what the LLM server said when it refused a request,
+    # which can include what the person said. Leave it at "info" in use.
+    log_level: Literal["debug", "info", "warning", "error"] = "info"
     # Where the orchestrator listens.
     orchestrator_host: str = "127.0.0.1"
     orchestrator_port: int = Field(default=8700, ge=1, le=65535)

@@ -66,10 +66,19 @@ class ConverseRequest(BaseModel):
         return value or None
 
 
+class ResponseTimings(BaseModel):
+    """Where the time went, in milliseconds. The log line has the detail."""
+
+    total_ms: int
+    llm_ms: int
+    tool_ms: int
+
+
 class ConverseResponse(BaseModel):
     reply: str
     session_id: str
     continue_listening: bool
+    timings: ResponseTimings
 
 
 def create_app(
@@ -191,14 +200,24 @@ def create_app(
             return _error(503, "busy", "too many conversations are in progress; try again")
         except LLMUnavailable as error:
             log.warning("LLM unavailable: %s", error)
+            if error.detail:
+                log.debug("the failure was: %s", error.detail)
             return _error(503, "llm_unavailable", str(error))
         except LLMError as error:
             log.warning("LLM failed: %s", error)
+            if error.detail:
+                # Only when debugging: it may repeat what the person said.
+                log.debug("the LLM server said: %s", error.detail)
             return _error(502, "llm_failed", str(error))
         return ConverseResponse(
             reply=result.reply,
             session_id=result.session_id,
             continue_listening=result.continue_listening,
+            timings=ResponseTimings(
+                total_ms=result.timings.total_ms,
+                llm_ms=result.timings.llm_ms,
+                tool_ms=result.timings.tool_ms,
+            ),
         )
 
     return app
