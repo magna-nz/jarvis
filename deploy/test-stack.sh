@@ -1,0 +1,167 @@
+#!/usr/bin/env bash
+# End-to-end test of setup.sh, configure-ha.py and move-state.sh.
+#
+# It copies deploy/ to a temporary directory and runs a second, throwaway
+# stack there under the Compose project "jarvis-test" on its own ports, with a
+# generated account. The real stack, its .env and its state are not touched.
+# Everything it starts is removed at the end, pass or fail.
+#
+# Needs what setup.sh needs: Docker running, Ollama running with the model in
+# .env.example pulled. Takes a few minutes; the first run downloads the
+# Whisper model and Piper voice again into the test project's own volumes.
+#
+#   ./test-stack.sh
+#   KEEP=1 ./test-stack.sh      leave the test stack up for a look around
+
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+
+# Exported for the whole script, so every docker compose call below, the
+# cleanup included, acts on the test project and never on the real one.
+export COMPOSE_PROJECT_NAME=jarvis-test
+HA_PORT=${TEST_HA_PORT:-18123}
+WHISPER_PORT=${TEST_WHISPER_PORT:-11300}
+PIPER_PORT=${TEST_PIPER_PORT:-11200}
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/jarvis-test.XXXXXX")
+# Docker on macOS shares /private/var, not the /var symlink to it.
+work=$(cd "$work" && pwd -P)
+passed=0
+
+cleanup() {
+  status=$?
+  ollama rm "${alias_model:-jarvis-test-alias:latest}" >/dev/null 2>&1 || true
+  if [ "${KEEP:-}" = 1 ]; then
+    echo
+    echo "KEEP=1: the test stack is left up in $work on port $HA_PORT."
+    echo "Remove it with: (cd $work && COMPOSE_PROJECT_NAME=jarvis-test docker compose down -v) && rm -rf $work"
+  else
+    (cd "$work" && docker compose down -v >/dev/null 2>&1) || true
+    rm -rf "$work"
+  fi
+  echo
+  if [ "$status" -eq 0 ]; then
+    echo "PASSED: $passed checks."
+  else
+    echo "FAILED after $passed passing checks."
+  fi
+}
+trap cleanup EXIT
+
+step() { printf '\n--- %s\n' "$*"; }
+ok()   { passed=$((passed + 1)); printf '    ok: %s\n' "$*"; }
+die()  { printf '    NOT OK: %s\n' "$*" >&2; [ -z "${out:-}" ] || printf '%s\n' "$out" | tail -n 25 >&2; exit 1; }
+
+# expect_ok / expect_fail <description> <command...>: runs it, keeps its
+# output in $out, and checks the exit status.
+expect_ok()   { local what=$1; shift; if out=$("$@" 2>&1); then ok "$what"; else die "$what (it failed)"; fi; }
+expect_fail() { local what=$1; shift; if out=$("$@" 2>&1); then die "$what (it succeeded)"; else ok "$what"; fi; }
+has()         { grep -qF -- "$2" <<<"$out" && ok "$1" || die "$1 (did not find: $2)"; }
+lacks()       { grep -qF -- "$2" <<<"$out" && die "$1 (found: $2)" || ok "$1"; }
+
+step "Preparing a copy in $work"
+mkdir -p "$work/homeassistant"
+cp "$here"/compose.yaml "$here"/.env.example "$here"/setup.sh "$here"/move-state.sh \
+   "$here"/configure-ha.py "$work"/
+cp "$here"/homeassistant/configuration.yaml "$work"/homeassistant/
+sed -e "s/^HA_PORT=.*/HA_PORT=$HA_PORT/" \
+    -e "s/^WHISPER_PORT=.*/WHISPER_PORT=\"$WHISPER_PORT\"/" \
+    -e "s/^PIPER_PORT=.*/PIPER_PORT=$PIPER_PORT/" "$work/.env.example" >"$work/.env"
+cd "$work"
+user=tester
+model=$(grep -E '^OLLAMA_MODEL=' .env | cut -d= -f2-)
+voice=$(grep -E '^PIPER_VOICE=' .env | cut -d= -f2-)
+alias_model=jarvis-test-alias:latest
+password=$(head -c 18 /dev/urandom | base64 | tr -d '/+=')
+# Leading and trailing spaces must survive the trip to Home Assistant.
+password=" $password "
+ha() { curl -s -o /dev/null -m 10 -w '%{http_code}' "http://localhost:$HA_PORT$1"; }
+wait_for_ha() {
+  local i
+  for i in $(seq 1 60); do [ "$(ha /manifest.json)" = 200 ] && return 0; sleep 3; done
+  return 1
+}
+
+step "Services only"
+expect_ok "SKIP_CONFIGURE=1 brings the services up" env SKIP_CONFIGURE=1 ./setup.sh
+has "the published Whisper port is tested (quoted value in .env)" "TCP localhost:$WHISPER_PORT"
+has "Home Assistant is left unconfigured" "Home Assistant itself is not configured"
+
+step "No terminal and no account"
+expect_fail "setup fails rather than claim success" ./setup.sh </dev/null
+has "it says why" "HA_USERNAME and HA_PASSWORD are not set"
+
+step "Fresh configuration"
+expect_ok "setup creates the account and configures Home Assistant" \
+  env HA_USERNAME="$user" HA_PASSWORD="$password" ./setup.sh </dev/null
+has "the account was created" "account created"
+has "the pipeline was created" "voice pipeline 'Jarvis' created"
+has "the LLM answered through the pipeline" "answer: "
+has "the run's login was revoked" "this run's login was revoked"
+lacks "the password is not in the output" "$password"
+out=$(cat setup.log); lacks "the password is not in setup.log" "$password"
+
+step "Run again"
+expect_ok "a second run succeeds" env HA_USERNAME="$user" HA_PASSWORD="$password" ./setup.sh </dev/null
+has "it logs in with the same password, spaces included" "logged in"
+has "nothing is recreated" "already exists with these settings"
+
+step "A changed model"
+# The same model under a second name, so nothing is downloaded. setup.sh would
+# try to pull it, so configure-ha.py is run directly, as setup.sh runs it.
+ollama cp "$model" "$alias_model" >/dev/null
+configure() {
+  printf '%s\n' "$password" | docker compose exec -T \
+    -e HA_USERNAME="$user" -e HA_PASSWORD_ON_STDIN=1 -e OLLAMA_MODEL="$1" \
+    -e PIPER_VOICE="$voice" homeassistant python3 /tmp/configure-ha.py
+}
+expect_ok "configuring with another model succeeds" configure "$alias_model"
+has "a new agent is made for it" "adding conversation agent 'Jarvis ($alias_model)'"
+has "the pipeline is pointed at it" "voice pipeline 'Jarvis' updated"
+has "the old model's agent is removed" "removed the earlier agent 'Jarvis ($model)'"
+has "the new model answered" "answer: "
+expect_ok "configuring with the first model again succeeds" configure "$model"
+has "the second model's agent is removed" "removed the earlier agent 'Jarvis ($alias_model)'"
+
+step "Run again after Home Assistant restarts"
+docker compose restart homeassistant >/dev/null 2>&1
+wait_for_ha || die "Home Assistant did not come back after the restart"
+[ "$(ha /api/onboarding)" = 404 ] && ok "the onboarding page is gone, as after any restart" \
+  || die "expected /api/onboarding to be 404 after the restart"
+expect_ok "setup still succeeds" env HA_USERNAME="$user" HA_PASSWORD="$password" ./setup.sh </dev/null
+has "it saw that first-run setup was finished" "first-run setup was finished earlier"
+
+step "Wrong password"
+expect_fail "setup fails" env HA_USERNAME="$user" HA_PASSWORD=wrong ./setup.sh </dev/null
+has "it says the login was refused" "refused the login"
+
+step "Export"
+expect_ok "export succeeds" ./move-state.sh export test-state.tar.gz
+[ "$(docker compose ps -q --status running homeassistant)" ] && ok "Home Assistant was started again" \
+  || die "Home Assistant was left stopped after export"
+out=$(tar -tzf test-state.tar.gz)
+has "the archive has the state" "./.storage/auth"
+lacks "the archive has no logs" "home-assistant.log"
+lacks "the archive has no configuration.yaml" "configuration.yaml"
+expect_fail "export refuses to overwrite an archive" ./move-state.sh export test-state.tar.gz
+
+step "Import over an existing account"
+wait_for_ha || die "Home Assistant did not come back after export"
+expect_fail "import refuses without --force" ./move-state.sh import test-state.tar.gz
+[ -f homeassistant/.storage/auth ] && ok "the existing state is untouched" || die "state was removed"
+echo "not an archive" >bad.tar.gz
+expect_fail "import --force refuses a file that is not an archive" ./move-state.sh import bad.tar.gz --force
+[ -f homeassistant/.storage/auth ] && ok "the existing state is still untouched" || die "state was removed"
+[ "$(docker compose ps -q --status running homeassistant)" ] && ok "Home Assistant is still running" \
+  || die "Home Assistant was left stopped after a refused import"
+expect_ok "import --force succeeds" ./move-state.sh import test-state.tar.gz --force
+ls jarvis-ha-state-replaced-*.tar.gz >/dev/null 2>&1 && ok "the replaced setup was backed up" \
+  || die "no backup was made"
+[ -z "$(ls -d ha-incoming.* 2>/dev/null)" ] && ok "no unpacking directory is left behind" \
+  || die "ha-incoming.* was left behind"
+wait_for_ha || die "Home Assistant did not start on the imported state"
+expect_ok "the imported account works" env HA_USERNAME="$user" HA_PASSWORD="$password" ./setup.sh </dev/null
+
+step "Help from another directory"
+expect_ok "move-state.sh --help works from elsewhere" bash -c "cd / && '$work/move-state.sh' --help"
+has "it prints the usage" "move-state.sh import <archive>"

@@ -9,8 +9,11 @@ deploy/homeassistant/*
 !deploy/homeassistant/configuration.yaml
 
 # Archives made by deploy/move-state.sh. They hold a password hash and login
-# tokens.
-deploy/jarvis-ha-state-*.tar.gz
+# tokens. Any archive in deploy/ is ignored, whatever it was named.
+deploy/*.tar.gz
+deploy/*.tgz
+# Where an import unpacks before it replaces anything.
+deploy/ha-incoming.*
 
 # The record setup.sh keeps of each run.
 deploy/setup.log

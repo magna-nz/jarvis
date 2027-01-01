@@ -29,5 +29,8 @@ cd deploy && ./setup.sh
 | Ollama | Serves the local LLM behind an OpenAI-compatible endpoint | PC now, Mac later |
 | Tool servers (MCP) | One per capability: devices, music, timers | PC |
 
+"PC" is where each part is headed. Until that machine is set up, all of it
+runs on the development Mac.
+
 The orchestrator and the tool servers are the code this repo will hold. The
 rest is existing open-source software, configured.

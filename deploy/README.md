@@ -35,24 +35,36 @@ skipped when it is already done.
    `.env` from `.env.example`, pulls the model, starts the containers and
    waits until they answer.
 2. **Checks the network.** Each part is tested against the parts it talks to:
-   the published ports from this machine, and Ollama, Whisper and Piper from
-   inside the Home Assistant container.
+   the three published ports from this machine, and Ollama, Whisper and Piper
+   from inside the Home Assistant container. An answer with an error status,
+   such as Ollama's 403, counts as a failure.
 3. **Configures Home Assistant** (steps 4 to 8) by running `configure-ha.py`
    inside the Home Assistant container: creates your account, adds Whisper,
    Piper and Ollama, builds the `Jarvis` voice pipeline, and asks it a
    question to prove the whole path works.
 
 It asks once for the Home Assistant username and password you want. The
-password goes straight to Home Assistant; it is not written to the log or to
-any file. On a machine that already has an account, give that account.
+password goes straight to Home Assistant on the script's standard input; it
+is not written to the log or any file, and not put on a command line. On a
+machine that already has an account, give that account.
 
 Other ways to run it:
 
 | | |
 |---|---|
-| Unattended | `HA_USERNAME=... HA_PASSWORD=... ./setup.sh` |
+| Unattended | With `HA_USERNAME` and `HA_PASSWORD` set in the environment |
 | Services only, Home Assistant left alone | `SKIP_CONFIGURE=1 ./setup.sh`, or press Enter at the username |
 | Wait longer on a slow network check | `CHECK_SECONDS=30 ./setup.sh` |
+
+Run with no terminal, no account and no `SKIP_CONFIGURE`, it starts the
+services and then fails, rather than report a half-finished setup as done.
+For an unattended run, set the two variables from a secret store. Typing
+`HA_PASSWORD=...` on the command line leaves the password in your shell
+history.
+
+Changing `OLLAMA_MODEL` in `.env` and running `setup.sh` again makes a new
+conversation agent named after the model, points the pipeline at it and
+removes the old one.
 
 ### The log
 
@@ -70,8 +82,20 @@ from `configure-ha.py` carry the container's clock, which follows `TZ` in
 - **By hand.** Steps 1 to 8 below are what the script does.
 
 `configure-ha.py` uses the calls Home Assistant's own pages make. They are not
-a published interface, so re-test it after changing `HA_IMAGE`; it was last
-checked against 2026.11.1.
+a published interface, so after changing `HA_IMAGE` run the test below; it was
+last checked against 2026.11.1.
+
+### Testing the scripts
+
+```bash
+./test-stack.sh
+```
+
+This runs a second, throwaway stack as the Compose project `jarvis-test` on
+its own ports, with a generated account, and puts all three scripts through
+their paces: a fresh setup, running again, running after a restart, a wrong
+password, a changed model, export, and import with and without `--force`. The
+real stack is not touched, and the test stack is removed at the end.
 
 ## 1. Configure
 
@@ -207,8 +231,11 @@ SKIP_CONFIGURE=1 ./setup.sh
 
 Log in with the same account as on the first machine.
 
-- **The archive holds your password hash and login tokens.** Git ignores it
-  by name. Keep it private and delete it once it is imported.
+- **The archive holds your password hash and login tokens.** It is created
+  readable by you alone, and git ignores any `.tar.gz` in `deploy/`. Keep it
+  private and delete it once it is imported.
+- **Nothing is replaced until the archive has unpacked in full** and been
+  checked. A damaged or wrong file leaves the machine as it was.
 - **Import refuses to replace a Home Assistant that has an account.** Add
   `--force` to replace it; the current setup is saved first as
   `jarvis-ha-state-replaced-<date>.tar.gz`. A blank one, as

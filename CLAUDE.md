@@ -58,15 +58,20 @@ cd deploy
 SKIP_CONFIGURE=1 ./setup.sh     # services and network checks only, no account needed
 docker compose ps               # what is running
 ./move-state.sh export          # pack Home Assistant's state into one archive
+./test-stack.sh                 # end-to-end test of the three scripts on a throwaway stack
 ```
 
-- `setup.sh` asks for the Home Assistant account at a terminal. Without one,
-  set `HA_USERNAME` and `HA_PASSWORD`, or it skips the configuration step.
-- To test a change to the scripts without touching the running stack, copy
-  `deploy/` elsewhere, change the three ports in its `.env`, and run with
-  `COMPOSE_PROJECT_NAME=jarvis-test`. Remove it with `docker compose down -v`.
-- `configure-ha.py` uses the calls Home Assistant's own pages make. Re-test it
-  after changing `HA_IMAGE`.
+- `setup.sh` asks for the Home Assistant account at a terminal. Without a
+  terminal it needs `HA_USERNAME` and `HA_PASSWORD`, or `SKIP_CONFIGURE=1`;
+  otherwise it fails.
+- Run `./test-stack.sh` after any change to `setup.sh`, `configure-ha.py`,
+  `move-state.sh` or `compose.yaml`. It runs a second stack as the Compose
+  project `jarvis-test` on its own ports and removes it afterwards. It needs
+  Docker and Ollama running and takes a few minutes.
+- Never run `docker compose down -v` in `deploy/` to clean up after a test:
+  there it acts on the real stack and deletes its volumes.
+- `configure-ha.py` uses the calls Home Assistant's own pages make. Run the
+  test after changing `HA_IMAGE`.
 
 ## Docs site
 

@@ -8,7 +8,8 @@
 # It asks for the Home Assistant username and password. To run it unattended,
 # set HA_USERNAME and HA_PASSWORD in the environment. SKIP_CONFIGURE=1 leaves
 # Home Assistant alone, for when its setup will be imported with
-# move-state.sh instead.
+# move-state.sh instead. With no terminal, no account and no SKIP_CONFIGURE,
+# it fails rather than report a half-finished setup as done.
 #
 # macOS and Linux: ./setup.sh
 # Windows:         run it from Git Bash, with Docker Desktop running.
@@ -20,6 +21,10 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
+# Git Bash on Windows rewrites arguments that look like Unix paths before
+# Docker sees them, which breaks paths inside containers. These turn that off.
+export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
+
 LOG_FILE=${LOG_FILE:-setup.log}
 # How long to wait for the first start, which downloads the Whisper model and
 # the Piper voice.
@@ -30,16 +35,24 @@ CHECK_SECONDS=${CHECK_SECONDS:-10}
 now()  { date '+%Y-%m-%d %H:%M:%S'; }
 say()  { printf '\n[%s] ==> %s\n' "$(now)" "$*"; }
 log()  { printf '[%s]     %s\n' "$(now)" "$*"; }
-fail() { printf '\n[%s] FAILED: %s\n' "$(now)" "$*"; exit 1; }
+# To stderr, so the message survives when fail is reached inside $( ).
+fail() { printf '\n[%s] FAILED: %s\n' "$(now)" "$*" >&2; exit 1; }
 
 # Problems that do not stop the run are collected and listed at the end.
 problems=()
 problem() { log "PROBLEM: $*"; problems+=("$*"); }
 
-# Reads one value from .env without running the file as a script.
+# Reads one value from .env without running the file as a script. Quotes
+# around the value are dropped, as Compose drops them. A variable of the same
+# name in the shell's environment is not looked at, though Compose would
+# prefer it: keep settings in .env.
 env_get() {
   local value
   value=$(grep -E "^$1=" .env | tail -n 1 | cut -d= -f2- | tr -d '\r')
+  case "$value" in
+    \"*\") value=${value#\"}; value=${value%\"} ;;
+    \'*\') value=${value#\'}; value=${value%\'} ;;
+  esac
   [ -n "$value" ] || fail "$1 is not set in deploy/.env. Compare it with .env.example."
   printf '%s' "$value"
 }
@@ -50,6 +63,24 @@ run() {
   "$@" 2>&1 | sed 's/^/        /'
 }
 
+# Logs the outcome of one HTTP check and returns whether it passed. An answer
+# only counts if its status is 2xx or 3xx: a 403 or 500 means the request
+# arrived but the service refused or failed it.
+report_http() {
+  local status=$1 out=$2 code
+  out=$(printf '%s' "$out" | tr '\n' ' ')
+  if [ "$status" -ne 0 ]; then
+    log "  no answer (curl exit $status): $out"
+    return 1
+  fi
+  code=${out#HTTP }
+  code=${code%% *}
+  case "$code" in
+    2*|3*) log "  ok: $out"; return 0 ;;
+    *) log "  answered with an error: $out"; return 1 ;;
+  esac
+}
+
 # An HTTP request from this machine. Logs the address that answered, the
 # status and the time taken, or curl's own reason for failing.
 check_http() {
@@ -58,12 +89,7 @@ check_http() {
   status=0
   out=$(curl -sS -o /dev/null -m "$CHECK_SECONDS" \
     -w 'HTTP %{http_code} from %{remote_ip}:%{remote_port} in %{time_total}s' "$url" 2>&1) || status=$?
-  if [ "$status" -eq 0 ]; then
-    log "  ok: $out"
-  else
-    log "  no answer (curl exit $status): $(printf '%s' "$out" | tr '\n' ' ')"
-  fi
-  return "$status"
+  report_http "$status" "$out"
 }
 
 # The same request made from inside the Home Assistant container, which is
@@ -74,12 +100,22 @@ check_http_from_ha() {
   status=0
   out=$(docker compose exec -T homeassistant curl -sS -o /dev/null -m "$CHECK_SECONDS" \
     -w 'HTTP %{http_code} from %{remote_ip}:%{remote_port} in %{time_total}s' "$url" 2>&1) || status=$?
-  if [ "$status" -eq 0 ]; then
-    log "  ok: $out"
-  else
-    log "  no answer (curl exit $status): $(printf '%s' "$out" | tr '\n' ' ')"
-  fi
-  return "$status"
+  report_http "$status" "$out"
+}
+
+# A plain TCP connection from this machine, for the published Whisper and
+# Piper ports. They speak the Wyoming protocol, not HTTP, so only the
+# connection is judged: curl reports a connect time only if one was made.
+check_tcp() {
+  local host=$1 port=$2 connected
+  log "TCP $host:$port   (from this machine, ${CHECK_SECONDS}s limit)"
+  connected=$(curl -s -o /dev/null --connect-timeout "$CHECK_SECONDS" -m "$CHECK_SECONDS" \
+    -w '%{time_connect}' "http://$host:$port/" 2>/dev/null || true)
+  case "$connected" in
+    *[1-9]*) log "  ok: connected in ${connected}s"; return 0 ;;
+  esac
+  log "  no connection"
+  return 1
 }
 
 # A plain TCP connection from inside the Home Assistant container. Whisper
@@ -155,10 +191,20 @@ main() {
   ollama_port=$(env_get OLLAMA_PORT)
   ollama_model=$(env_get OLLAMA_MODEL)
   log "Settings in use:"
+  local value
   for key in BIND_ADDRESS HA_IMAGE HA_PORT TZ WHISPER_IMAGE WHISPER_PORT WHISPER_MODEL \
-             PIPER_IMAGE PIPER_PORT PIPER_VOICE OLLAMA_HOST_IP OLLAMA_PORT OLLAMA_MODEL; do
-    log "  $key=$(env_get "$key")"
+             WHISPER_LANGUAGE PIPER_IMAGE PIPER_PORT PIPER_VOICE \
+             OLLAMA_HOST_IP OLLAMA_PORT OLLAMA_MODEL; do
+    value=$(env_get "$key")
+    log "  $key=$value"
   done
+  # Where this machine reaches the published ports. They listen on
+  # BIND_ADDRESS; localhost reaches them unless that is one specific address.
+  local host=localhost
+  case "$bind" in
+    127.0.0.1|0.0.0.0) ;;
+    *) host=$bind; log "Published ports are checked at $host, the BIND_ADDRESS." ;;
+  esac
   if [ "$bind" = "127.0.0.1" ]; then
     log "BIND_ADDRESS is 127.0.0.1: the services answer on this machine only."
     log "Nothing else on the network, a puck included, can reach them."
@@ -173,16 +219,19 @@ main() {
       || fail "Ollama is installed but not answering on port $ollama_port. Start the Ollama app and run this again."
     say "Pulling the model $ollama_model (skipped if it is already here)"
     # Progress bars are left out of the log.
-    log "\$ ollama pull $ollama_model"
-    ollama pull "$ollama_model" >/dev/null 2>&1 \
+    # OLLAMA_HOST points the ollama command at the same server that was just
+    # checked, which matters when OLLAMA_PORT is not the default.
+    log "\$ OLLAMA_HOST=127.0.0.1:$ollama_port ollama pull $ollama_model"
+    OLLAMA_HOST="127.0.0.1:$ollama_port" ollama pull "$ollama_model" >/dev/null 2>&1 \
       || fail "'ollama pull $ollama_model' failed. Run it by hand to see why."
-    run ollama list
+    OLLAMA_HOST="127.0.0.1:$ollama_port" run ollama list
   else
     say "Checking Ollama on $ollama_ip"
     check_http "http://$ollama_ip:$ollama_port/api/version" \
       || fail "Ollama at $ollama_ip:$ollama_port did not answer from this machine. Check that it is running there, that it listens on the network (OLLAMA_HOST=0.0.0.0), and that no firewall or VLAN rule blocks TCP $ollama_port from this machine to $ollama_ip."
-    if curl -sS -m "$CHECK_SECONDS" "http://$ollama_ip:$ollama_port/api/tags" 2>/dev/null \
-        | grep -q "\"$ollama_model\""; then
+    local tags
+    tags=$(curl -sS -m "$CHECK_SECONDS" "http://$ollama_ip:$ollama_port/api/tags" 2>/dev/null || true)
+    if grep -q "\"$ollama_model\"" <<<"$tags"; then
       log "Ollama has the model $ollama_model."
     else
       problem "Ollama at $ollama_ip does not have $ollama_model. On that machine run: ollama pull $ollama_model"
@@ -216,7 +265,7 @@ main() {
 
   say "Waiting for Home Assistant"
   while :; do
-    code=$(curl -s -o /dev/null -m "$CHECK_SECONDS" -w '%{http_code}' "http://localhost:$ha_port/" || true)
+    code=$(curl -s -o /dev/null -m "$CHECK_SECONDS" -w '%{http_code}' "http://$host:$ha_port/" || true)
     case "$code" in
       2*|3*) break ;;
     esac
@@ -232,10 +281,13 @@ main() {
 
   # --- Can each part reach the others? --------------------------------------------
   say "Checking the published ports from this machine"
-  check_http "http://localhost:$ha_port/" \
-    || problem "Home Assistant does not answer on localhost:$ha_port."
+  check_http "http://$host:$ha_port/" \
+    || problem "Home Assistant does not answer on $host:$ha_port."
+  check_tcp "$host" "$whisper_port" \
+    || problem "Whisper's published port $host:$whisper_port does not accept a connection."
+  check_tcp "$host" "$piper_port" \
+    || problem "Piper's published port $host:$piper_port does not accept a connection."
   run docker compose ps --format 'table {{.Service}}\t{{.Status}}\t{{.Ports}}'
-  log "Whisper is published on port $whisper_port and Piper on $piper_port."
 
   say "Checking what Home Assistant can reach"
   log "ollama.internal, as the homeassistant container sees it:"
@@ -261,24 +313,24 @@ main() {
 
   # --- Home Assistant's own setup ---------------------------------------------------
   say "Configuring Home Assistant"
-  local has_account=no
-  if curl -s -m "$CHECK_SECONDS" "http://localhost:$ha_port/api/onboarding" \
-      | grep -q '"step":"user","done":true'; then
-    has_account=yes
-  fi
+  # Home Assistant lists its first-run steps at /api/onboarding, and removes
+  # that page (404) once all of them are done.
+  local has_account=no onboarding
+  onboarding=$(curl -s -m "$CHECK_SECONDS" -w '\nHTTP %{http_code}' "http://$host:$ha_port/api/onboarding" || true)
+  case "$onboarding" in
+    *'"step":"user","done":true'*|*'HTTP 404') has_account=yes ;;
+  esac
+  log "Home Assistant has an account already: $has_account"
 
   if [ "${SKIP_CONFIGURE:-}" = 1 ]; then
     log "Skipped, because SKIP_CONFIGURE=1."
-    finish_without_configuring "$ha_port"
+    finish_without_configuring "$host:$ha_port"
     return
   fi
 
   if [ -z "${HA_USERNAME:-}" ] || [ -z "${HA_PASSWORD:-}" ]; then
     if [ ! -t 0 ]; then
-      log "Skipped: there is no terminal to ask for the account on, and"
-      log "HA_USERNAME and HA_PASSWORD are not set."
-      finish_without_configuring "$ha_port"
-      return
+      fail "Home Assistant is not configured: there is no terminal to ask for the account on, and HA_USERNAME and HA_PASSWORD are not set. Set them, or set SKIP_CONFIGURE=1 to leave Home Assistant alone. The services are up."
     fi
     # Prompts go to the terminal only, so nothing typed reaches the log.
     if [ "$has_account" = yes ]; then
@@ -289,29 +341,29 @@ main() {
     printf '(Press Enter at the username to skip this and configure by hand.)\n' >/dev/tty
     if [ -z "${HA_USERNAME:-}" ]; then
       printf 'Username: ' >/dev/tty
-      read -r HA_USERNAME </dev/tty
+      IFS= read -r HA_USERNAME </dev/tty
     fi
     if [ -z "$HA_USERNAME" ]; then
       log "Skipped at the username prompt."
-      finish_without_configuring "$ha_port"
+      finish_without_configuring "$host:$ha_port"
       return
     fi
     local again
     printf 'Password: ' >/dev/tty
-    read -rs HA_PASSWORD </dev/tty
+    IFS= read -rs HA_PASSWORD </dev/tty
     printf '\n' >/dev/tty
     if [ "$has_account" = no ]; then
       printf 'Password again: ' >/dev/tty
-      read -rs again </dev/tty
+      IFS= read -rs again </dev/tty
       printf '\n' >/dev/tty
       [ "$HA_PASSWORD" = "$again" ] || fail "The two passwords did not match. Nothing was created. Run this again."
     fi
     [ -n "$HA_PASSWORD" ] || fail "The password was empty. Nothing was created. Run this again."
   fi
 
-  # The password is handed over in the environment, not on the command line,
-  # so it does not show in the process list or the log.
-  export HA_USERNAME HA_PASSWORD
+  # The password goes to the script on its standard input. It is never put on
+  # a command line or into another process's environment, so it does not show
+  # in the process list or the log.
   local ha_tz whisper_language piper_voice
   ha_tz=$(env_get TZ)
   whisper_language=$(env_get WHISPER_LANGUAGE)
@@ -321,18 +373,19 @@ main() {
     || fail "Could not copy configure-ha.py into the homeassistant container."
   log "\$ docker compose exec homeassistant python3 /tmp/configure-ha.py"
   log "(lines from here to the result are timed by the container's clock)"
-  docker compose exec -T \
-    -e HA_USERNAME -e HA_PASSWORD \
+  printf '%s\n' "$HA_PASSWORD" | docker compose exec -T \
+    -e "HA_USERNAME=$HA_USERNAME" \
+    -e "HA_PASSWORD_ON_STDIN=1" \
     -e "TZ=$ha_tz" \
     -e "WHISPER_LANGUAGE=$whisper_language" \
     -e "PIPER_VOICE=$piper_voice" \
     -e "OLLAMA_PORT=$ollama_port" \
     -e "OLLAMA_MODEL=$ollama_model" \
-    homeassistant python3 /tmp/configure-ha.py </dev/null \
+    homeassistant python3 /tmp/configure-ha.py \
     || fail "Configuring Home Assistant did not finish. The lines above say where it stopped. It is safe to run this again."
 
   say "Result"
-  log "Everything is set up. Open http://localhost:$ha_port, log in, click the"
+  log "Everything is set up. Open http://$host:$ha_port, log in, click the"
   log "Assist icon at the top right and type a question."
   log "The full record is in deploy/$LOG_FILE."
 }
@@ -343,7 +396,7 @@ finish_without_configuring() {
   log "  - run ./setup.sh again from a terminal and give it an account"
   log "  - bring the setup from another machine:  ./move-state.sh import <archive>"
   log "  - or do it by hand: steps 4 to 8 in deploy/README.md,"
-  log "    starting at http://localhost:$1"
+  log "    starting at http://$1"
 }
 
 # Everything goes to the screen and the log file. pipefail keeps main's exit
