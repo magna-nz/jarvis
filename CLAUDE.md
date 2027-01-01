@@ -72,6 +72,11 @@ uv run ruff check . && uv run ruff format --check .
   ten times before trusting it.
 - Nothing in the orchestrator may depend on Ollama: only the OpenAI-compatible
   API.
+- Tool servers are listed in `orchestrator/tools.toml`, which is not in git;
+  `tools.toml.example` is. `tests/fake_tool_server.py` is a real MCP server
+  for tests and for trying tool calling by hand.
+- A change to the prompt is measured, not guessed: run the affected live test
+  many times before and after.
 
 ### Platform
 

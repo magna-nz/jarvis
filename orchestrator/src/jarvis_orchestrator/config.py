@@ -39,6 +39,23 @@ class Settings(BaseSettings):
     # Sessions held at once; the longest idle is dropped to make room.
     session_max_count: int = Field(default=1000, ge=1)
 
+    # The file that lists the tool servers. Empty means tools.toml in the
+    # working directory if there is one, and no tools if there is not.
+    tools_config: str = ""
+    # The most tool calls one request may make before the LLM must answer.
+    max_tool_calls_per_turn: int = Field(default=5, ge=1, le=50)
+    # How long one request may take in all: every LLM call and tool call.
+    turn_timeout_seconds: float = Field(default=120.0, gt=0, allow_inf_nan=False)
+    # How long one tool call may take.
+    tool_timeout_seconds: float = Field(default=10.0, gt=0, allow_inf_nan=False)
+    # How long connecting to a tool server may take, and how long the
+    # orchestrator waits for the servers when it starts.
+    tool_connect_timeout_seconds: float = Field(default=10.0, gt=0, allow_inf_nan=False)
+    # How long before a tool server that is down is tried again.
+    tool_retry_seconds: float = Field(default=30.0, gt=0, allow_inf_nan=False)
+    # The most text kept from one tool result, in characters.
+    max_tool_result_chars: int = Field(default=4000, ge=100)
+
     # The longest utterance accepted, in characters.
     max_text_length: int = Field(default=2000, ge=1)
 

@@ -1,0 +1,27 @@
+# The tool servers the orchestrator connects to when it starts.
+# Copy to tools.toml and edit. With no tools.toml there are no tools and the
+# orchestrator only answers questions.
+#
+# Each server is one [servers.<name>] section. The name is put in front of
+# every tool it offers, so two servers can never clash. A server is either a
+# command to run or an address to call, never both.
+#
+# A server that is down does not stop the orchestrator: it is tried again
+# every TOOL_RETRY_SECONDS, and its tools appear when it answers.
+
+# A server reached over HTTP (MCP "streamable HTTP").
+# [servers.home-assistant]
+# url = "http://localhost:8123/api/mcp"
+# # The NAME of an environment variable that holds the access token.
+# # The token itself never goes in this file, and not in the url either.
+# # Export the variable where the orchestrator runs; .env is not read for it.
+# token_env = "HA_TOKEN"
+
+# A server started as a local process and spoken to over stdin and stdout.
+# [servers.reminders]
+# command = "jarvis-tool-reminders"
+# args = []
+# # The process gets PATH, HOME and a few like them, plus these. It does not
+# # inherit the orchestrator's environment.
+# env = { LOG_LEVEL = "warning" }
+# cwd = "/path/to/run/it/in"

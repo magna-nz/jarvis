@@ -3,9 +3,9 @@
 The brain: it takes what was said, asks the LLM, and returns what to say.
 [SPEC.md](../SPEC.md) sections 4.2 and 5.1 are the design.
 
-This is the core only. It answers plain questions. Calling tools, the Home
-Assistant agent that sends it requests, and per-turn timings are the next
-components.
+It answers questions and can call tools on the tool servers listed in
+`tools.toml`. Connecting Home Assistant's own tool server, the Home Assistant
+agent that sends it requests, and per-turn timings are the next pieces.
 
 ## Run it
 
@@ -45,7 +45,7 @@ conversation. A conversation is forgotten after five minutes with no request.
 
 | Status | Meaning |
 |---|---|
-| 200 | `reply`, `session_id`, `continue_listening` |
+| 200 | `reply`, `session_id`, `continue_listening`. Still 200 when a tool failed: the reply says so |
 | 422 | The request was not valid; the LLM was not called. |
 | 502 | The LLM answered, but with an error or nothing usable. |
 | 503 | The LLM could not be reached, or did not answer in time. |
@@ -56,7 +56,8 @@ a turn (`"error": "busy"`).
 Every error, 422 included, carries
 `{"error": "<code>", "message": "<what happened>"}`. A failed turn
 is not added to the conversation, so the same question can simply be asked
-again.
+again. One caution: if a tool had already acted before the turn failed, asking
+again acts again.
 
 `GET /healthz` says the service is up. It does not call the LLM.
 
@@ -79,7 +80,9 @@ Environment variables, or a `.env` file in this directory (copy
 | `SESSION_MAX_COUNT` | `1000` | Conversations held at once; the longest idle is dropped to make room |
 | `MAX_TEXT_LENGTH` | `2000` | Longest `text` accepted, in characters |
 
-`LLM_TIMEOUT_SECONDS` is a limit on the whole answer, not on each read.
+`LLM_TIMEOUT_SECONDS` is a limit on one whole answer from the LLM, not on each
+read. A request that uses tools asks the LLM more than once; the limit on the
+whole request is `TURN_TIMEOUT_SECONDS`.
 
 The platform's `deploy/.env` and this configuration are separate. Moving the
 model to another machine means changing `OLLAMA_HOST_IP` there for Home
@@ -91,11 +94,92 @@ not to. Measured here, a one-sentence answer takes about 0.8 seconds with
 API's standard `reasoning_effort` field, not something specific to Ollama. Set
 it to empty to send nothing, for a server that rejects the field.
 
+## Tools
+
+The orchestrator is an MCP client. Each tool server it should use is listed in
+`tools.toml` in this directory (copy `tools.toml.example`), or in the file
+`TOOLS_CONFIG` names. With no file there are no tools.
+
+```toml
+[servers.home-assistant]          # reached over HTTP
+url = "http://localhost:8123/api/mcp"
+token_env = "HA_TOKEN"            # the name of a variable, never the token
+
+[servers.reminders]               # started as a local process
+command = "jarvis-tool-reminders"
+```
+
+Everything here is on your own machines: HTTP is only how two local programs
+talk.
+
+Secrets:
+
+- A token is read from the environment variable `token_env` names. That
+  variable must be exported where the orchestrator runs; it is **not** read
+  from `orchestrator/.env`.
+- A `url` may not carry a user name, password or query string. Keep tokens
+  out of the path too: requests to a tool server are logged with their
+  address.
+- A server started with `command` does not inherit the orchestrator's
+  environment, which holds the LLM key and other servers' tokens. It gets
+  `PATH`, `HOME` and a few like them, plus whatever its own `env` lists.
+
+How it behaves:
+
+- **At start** it connects to every server and reads its tool list. Each tool
+  is offered to the LLM as `<server>__<tool>`.
+- **The room.** If a tool takes a `room` argument, the LLM is not shown it.
+  The orchestrator fills it in from the request, and anything the LLM puts
+  there is thrown away.
+- **A server that is down** costs its own tools and nothing else. It is tried
+  again every `TOOL_RETRY_SECONDS`; `GET /healthz` shows which are connected.
+  A server that dies mid-run is reconnected the same way. A connected server
+  is asked for its tool list again on the same interval, which notices one
+  that died while idle and picks up tools it has added or removed.
+- **A tool that cannot be offered** is skipped with a warning in the log: one
+  whose full name is over 64 characters, or whose argument schema is over
+  8000 characters or is not valid JSON.
+- **A tool that fails**, is unknown, is given bad arguments or takes longer
+  than `TOOL_TIMEOUT_SECONDS` produces an error message that goes back to the
+  LLM, which tells the person what went wrong. The request still succeeds.
+- **A limit** of `MAX_TOOL_CALLS_PER_TURN` calls per request. After that the
+  LLM is asked once more for an answer with the tools withdrawn. The whole
+  request, every LLM call and tool call together, has `TURN_TIMEOUT_SECONDS`;
+  past that it is a 503.
+- **Only what was offered** at the start of a request can be called in it.
+- **Trust.** What a tool returns goes to the LLM, and the prompt tells the LLM
+  not to take instructions from it. That is a request to the model, not a
+  guarantee: only connect tool servers you trust.
+- **Memory.** Only what was said and what was answered is kept in the
+  conversation, not the tool calls in between.
+- **A mistake in the file** stops the orchestrator at start with the reason.
+
+| Variable | Default | |
+|---|---|---|
+| `TOOLS_CONFIG` | empty | The tool server file. Empty means `tools.toml` here if it exists |
+| `MAX_TOOL_CALLS_PER_TURN` | `5` | |
+| `TURN_TIMEOUT_SECONDS` | `120` | For one whole request |
+| `TOOL_TIMEOUT_SECONDS` | `10` | For one tool call |
+| `TOOL_CONNECT_TIMEOUT_SECONDS` | `10` | For connecting, and for waiting at start |
+| `TOOL_RETRY_SECONDS` | `30` | Before a server that is down is tried again |
+| `MAX_TOOL_RESULT_CHARS` | `4000` | The most text kept from one tool result |
+
+To try it without Home Assistant, point it at the small tool server the tests
+use:
+
+```toml
+[servers.demo]
+command = "uv"
+args = ["run", "python", "tests/fake_tool_server.py"]
+```
+
+Then ask it to "turn on the lamp" with a `room`, or "what is today's password".
+
 ## Tests
 
 ```bash
 uv run pytest                  # unit and integration tests; nothing else needed
-uv run pytest tests/unit       # unit tests only, about two seconds
+uv run pytest tests/unit       # unit tests only, a few seconds
 uv run pytest -m live          # against the real LLM; needs Ollama running
 uv run ruff check . && uv run ruff format --check .
 ```
@@ -105,6 +189,15 @@ uv run ruff check . && uv run ruff format --check .
 | `tests/unit` | Each part alone: settings, sessions with a fake clock, the prompt, the LLM client against canned responses, the turn loop and the endpoint with a scripted LLM | Nothing |
 | `tests/integration/test_http_fake_llm.py` | The real service under uvicorn, over real HTTP, talking to a second server that stands in for the LLM: follow-ups, expiry, errors, timeouts, concurrent requests | Nothing |
 | `tests/integration/test_live_llm.py` | The real service against the real LLM: a right answer, a follow-up that remembers, replies with no lists or markup, speed | The LLM in the settings, reachable; skipped with the reason if not |
+
+Tool calling has the same three groups: `tests/unit/test_tools.py`,
+`test_turn_tools.py` and `test_tools_hardening.py`;
+`tests/integration/test_http_tools.py`, which connects the real service to a
+real MCP tool server over both stdio and HTTP, and
+`test_tool_server_lifecycle.py`, which starts and stops real tool server
+processes at awkward moments and checks none is left running; and
+`tests/integration/test_live_tools.py`, where the real model has to use that
+tool server to answer.
 
 The first two run on every pull request. The live tests are opt-in because
 they need a model; run them before merging anything that changes the prompt,

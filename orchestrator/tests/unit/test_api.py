@@ -23,7 +23,7 @@ def test_healthz_says_the_service_is_up_without_calling_the_llm():
     with client(llm, llm_model="some-model") as http:
         response = http.get("/healthz")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "model": "some-model"}
+    assert response.json() == {"status": "ok", "model": "some-model", "tool_servers": {}}
     assert llm.calls == []
 
 

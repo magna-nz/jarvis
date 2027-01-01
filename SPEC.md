@@ -1,7 +1,7 @@
 # Jarvis specification
 
-Status: draft. The platform and the orchestrator's core are built; the rest is
-design. Items marked **(verify)** are assumptions that
+Status: draft. The platform and the orchestrator, with tool calling, are built;
+the rest is design. Items marked **(verify)** are assumptions that
 have not been tested and are tracked in [Open questions](#11-open-questions).
 
 ## 1. Summary
@@ -124,7 +124,8 @@ cannot be reached or does not answer in time the response is a 503; if it
 answers with an error or nothing usable, a 502. A 503 is also the answer when
 every conversation allowed is in the middle of a turn. Every error carries
 `{"error": "<code>", "message": "<what happened>"}`, and a failed turn is not
-added to the conversation, so the same thing can be asked again.
+added to the conversation, so the same thing can be asked again. If a tool had
+already acted before the turn failed, asking again acts again.
 
 The orchestrator sends the API's standard `reasoning_effort` field, set to
 `none` by default, so that a reasoning model does not think before a spoken
@@ -148,13 +149,33 @@ The orchestrator is an MCP client. At start it connects to every tool server
 listed in configuration, reads their tool lists, and offers those tools to the
 LLM.
 
+The configuration is `orchestrator/tools.toml`, one `[servers.<name>]` section
+per server: either a `command` to run, spoken to over stdio, or a `url` called
+over streamable HTTP, with `token_env` naming the environment variable that
+holds its token. Each tool is offered to the LLM as `<server>__<tool>`.
+
+- A server that cannot be reached is skipped and tried again on an interval. It
+  costs its own tools and nothing else, at start or later.
+- A request may make at most five tool calls (`MAX_TOOL_CALLS_PER_TURN`). Then
+  the tools are withdrawn and the LLM must answer.
+- One tool call may take ten seconds (`TOOL_TIMEOUT_SECONDS`), and one whole
+  request two minutes (`TURN_TIMEOUT_SECONDS`).
+- Only tools offered at the start of a request can be called in it.
+- A tool server started as a process does not inherit the orchestrator's
+  environment, and a server's address may not carry credentials.
+- Tool results are untrusted text. The prompt tells the LLM not to take
+  instructions from them, which reduces the risk and does not remove it: a tool
+  server is trusted to the extent of everything the other tools can do.
+- Only the words of a conversation are remembered between turns, not the tool
+  calls.
+
 Rules for tool servers:
 
 1. One server per capability, runnable and testable on its own.
 2. Tool names and descriptions are written for the LLM: short, concrete, one job each.
-3. A tool that acts in a room takes a `room` argument. The orchestrator fills it from the request context; the LLM is not asked to guess it.
+3. A tool that acts in a room takes a `room` argument. The orchestrator fills it from the request context; the LLM is not asked to guess it. The argument is removed from what the LLM is shown, and a value the LLM supplies anyway is discarded.
 4. A tool returns a short result the LLM can turn into speech. It does not return audio.
-5. A failing tool returns an error message, and the orchestrator lets the LLM explain the failure aloud.
+5. A failing tool returns an error message, and the orchestrator lets the LLM explain the failure aloud. The same goes for an unknown tool, bad arguments, a tool that is too slow and a server that has gone away.
 
 Initial tool servers:
 
