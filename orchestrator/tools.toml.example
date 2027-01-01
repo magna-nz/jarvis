@@ -37,10 +37,19 @@
 # ]
 
 # A server started as a local process and spoken to over stdin and stdout.
+#
+# This one is the reminders tool server, which comes with the orchestrator:
+# "remind me at six to ring Mum". It is run from where it is installed,
+# beside the orchestrator, and needs nothing else here.
 # [servers.reminders]
 # command = "jarvis-tool-reminders"
+#
+# Any other program:
+# [servers.something]
+# command = "some-tool-server"
 # args = []
-# # The process gets PATH, HOME and a few like them, plus these. It does not
-# # inherit the orchestrator's environment.
+# # The process gets PATH, HOME and a few like them, then JARVIS_URL (where
+# # the orchestrator listens) and TZ if the orchestrator has one, then
+# # these. It does not inherit the orchestrator's environment.
 # env = { LOG_LEVEL = "warning" }
 # cwd = "/path/to/run/it/in"

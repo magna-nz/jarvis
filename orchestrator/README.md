@@ -116,9 +116,51 @@ accepts an address.
 ## Reminders
 
 The orchestrator keeps reminders in a SQLite file, so one made before a
-restart still fires after it, and delivers each when it falls due. Nothing
-yet makes one from "remind me at six": that is the `reminders` tool server,
-which comes next. Until then they can be made by hand:
+restart still fires after it, and delivers each when it falls due.
+
+"Remind me at six to ring Mum" reaches them through the `reminders` tool
+server, `jarvis-tool-reminders`, which is part of this package and gives the
+LLM three tools: set one, list them, cancel one. `deploy/setup.sh` adds it to
+`tools.toml`; by hand it is:
+
+```toml
+[servers.reminders]
+command = "jarvis-tool-reminders"
+```
+
+The orchestrator runs it from where it is installed beside itself, and tells
+it where to call back (`JARVIS_URL`) and the time zone it keeps (`TZ`).
+
+Cancelling is strict. "Cancel the reminder about the bins" cancels the one
+reminder that has every word asked for; if none or more than one does,
+nothing is cancelled and Jarvis says what is waiting. Only "all" or "every"
+cancels them all.
+
+**How a time is understood.** The LLM is not trusted with date arithmetic.
+It passes the time and the day as they were said, and the tool server works
+out the moment and says it back ("Reminder set for 6 PM: ring Mum"), so a
+wrong one is heard.
+
+| Said | Means |
+|---|---|
+| "at six", no am or pm | The next six o'clock: 6 PM if said at 2 PM, 6 AM tomorrow if said at 8 PM |
+| "at six in the morning", "6pm", "18:30", "noon" | Exactly that, the next time it comes |
+| "tomorrow at six", another day with no am or pm | The one in waking hours: one to six is the afternoon, seven to eleven the morning |
+| "tonight at nine" | This evening |
+| "on Friday at ten" | The next Friday; today's name means today |
+| "in twenty minutes", "in two hours" | That long from now |
+| "tomorrow", a day with no time | 9 AM that day |
+| no time at all | No reminder: Jarvis asks when |
+
+Two things a small model does are allowed for. It names today's weekday when
+no day was said, so today's name is read as no day. Asked for a reminder
+with no time, it passes the time it is now, so a time within a minute of now
+is refused as no time at all. Both were measured with `qwen3:8b`.
+
+The reminder's room is the request's. Its puck is the one last heard from in
+that room, which the orchestrator remembers from the requests it is sent.
+
+They can also be made by hand:
 
 ```bash
 curl -s localhost:8700/v1/reminders -H 'content-type: application/json' \
@@ -130,7 +172,10 @@ curl -s -X DELETE localhost:8700/v1/reminders/1
 `due` is a moment with its offset from UTC. `room` and `satellite_id` are
 optional.
 
-**Where it is delivered.** With `HA_URL` and `HA_TOKEN_FILE` set, a reminder
+**Where it is delivered.** Through Home Assistant, when the orchestrator
+knows where it is: either from `HA_URL` and `HA_TOKEN_FILE`, or, when those
+are empty, from the `home-assistant` server in `tools.toml` if it has a
+`token_file`, which is what `deploy/setup.sh` writes. Then a reminder
 with a `satellite_id` is spoken on that puck through Home Assistant's
 `assist_satellite.announce`. With no puck, a puck that is switched off, or if
 speaking fails, it appears as a notification in Home Assistant. With no
@@ -154,7 +199,7 @@ spoken in a room. `?state=missed` lists what was missed, with its words.
 | `REMINDER_LATE_SECONDS` | `3600` | Later than this, a reminder is missed, not spoken. At least 60 |
 | `REMINDER_RETRY_SECONDS` | `30` | Before a failed delivery is tried again |
 | `MAX_REMINDERS` | `200` | Reminders that may be waiting at once |
-| `HA_URL` | empty | Home Assistant's address, e.g. `http://localhost:8123` |
+| `HA_URL` | empty | Home Assistant's address, e.g. `http://localhost:8123`. Empty: taken from `tools.toml` |
 | `HA_TOKEN_FILE` | empty | The file holding a long-lived token; needed with `HA_URL` |
 | `HA_TIMEOUT_SECONDS` | `30` | An announcement answers once it has been spoken |
 
@@ -391,6 +436,8 @@ uv run ruff check . && uv run ruff format --check .
 | `tests/unit` | Each part alone: settings, sessions with a fake clock, the prompt, the LLM client against canned responses, the turn loop and the endpoint with a scripted LLM | Nothing |
 | `tests/integration/test_http_fake_llm.py` | The real service under uvicorn, over real HTTP, talking to a second server that stands in for the LLM: follow-ups, expiry, errors, timeouts, concurrent requests | Nothing |
 | `tests/integration/test_http_reminders.py` | Reminders over real HTTP with a stand-in Home Assistant: announced on a puck, shown when there is none, kept across a restart, said late or missed after time off, retried while Home Assistant is down | Nothing |
+| `tests/integration/test_reminder_tools.py` | The reminders tool server against the running service, and the whole chain from a request to a reminder with its room and puck | Nothing |
+| `tests/integration/test_live_reminders.py` | Reminders asked for in plain words of the real LLM: the words and the moment each came out as | The LLM, as below |
 | `tests/integration/test_live_llm.py` | The real service against the real LLM: a right answer, a follow-up that remembers, replies with no lists or markup, speed | The LLM in the settings, reachable; skipped with the reason if not |
 
 Timings: `tests/unit/test_timings.py` uses a clock the test moves by hand, so

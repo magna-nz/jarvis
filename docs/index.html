@@ -45,7 +45,7 @@
 <h2>Introduction <a class="anchor" href="#introduction" aria-label="Link to this section">#</a></h2>
 <p class="lede">Talk to a puck in any room; a local LLM on your own PC answers, and can act.</p>
 
-<div class="note"><p><strong>Early build.</strong> The platform is running: Home Assistant, Whisper, Piper and a local LLM, set up by one command, answer a typed question. The orchestrator is built: it answers questions through the LLM and calls tools, and Home Assistant's own tools are connected to it, so a typed request switches a light. The Jarvis agent carries questions typed into Home Assistant to it. Reminders are kept on disk and fire on time, though nothing yet makes one from a spoken sentence. The room hardware and music are designed but not built; see the <a href="#roadmap">roadmap</a>. The <a href="https://github.com/magna-nz/jarvis/blob/main/SPEC.md">spec</a> has the detail.</p></div>
+<div class="note"><p><strong>Early build.</strong> The platform is running: Home Assistant, Whisper, Piper and a local LLM, set up by one command, answer a typed question. The orchestrator is built: it answers questions through the LLM and calls tools, and Home Assistant's own tools are connected to it, so a typed request switches a light. The Jarvis agent carries questions typed into Home Assistant to it. Reminders work when typed: "remind me at six to ring Mum" is kept on disk and fires at six, as a notification in Home Assistant until there is a puck to speak it. The room hardware and music are designed but not built; see the <a href="#roadmap">roadmap</a>. The <a href="https://github.com/magna-nz/jarvis/blob/main/SPEC.md">spec</a> has the detail.</p></div>
 
 <p>Jarvis is a voice assistant that runs entirely on your home network. A small microphone puck sits in each room. When it hears the wake word it streams what you say to an always-on PC, which transcribes it, hands the text to a local LLM that can call tools, and speaks the reply back in the room you asked from.</p>
 
@@ -271,12 +271,12 @@ cd ../deploy && ./setup.sh</code></pre></div>
 
 <p>Each thing Jarvis can do beyond talking is a <strong>tool</strong>, and tools are grouped into small servers that speak MCP, a standard protocol for offering tools to an LLM. When the orchestrator starts it connects to every server in its configuration and asks what tools each one has. Those descriptions are what the LLM sees.</p>
 
-<p>This part is built. The orchestrator reaches a tool server either by starting it as a local process or by calling it over HTTP on your own network; nothing here leaves the house. Of the three servers below the first is connected; the other two come with music and reminders.</p>
+<p>This part is built. The orchestrator reaches a tool server either by starting it as a local process or by calling it over HTTP on your own network; nothing here leaves the house. Of the three servers below the first is connected and the reminders server is built; music comes later.</p>
 
 <div class="table-wrap"><table><thead><tr><th>Server</th><th>What it offers</th><th>Where it comes from</th></tr></thead><tbody>
 <tr><td><code>home-assistant</code></td><td>Switch, dim, read the state of devices.</td><td>Home Assistant's MCP Server integration. Connected.</td></tr>
 <tr><td><code>music</code></td><td>Play, pause, skip, volume, per room.</td><td>This project; calls Music Assistant.</td></tr>
-<tr><td><code>reminders</code></td><td>Create, list and cancel reminders.</td><td>This project; uses the orchestrator's scheduler.</td></tr>
+<tr><td><code>reminders</code></td><td>Create, list and cancel reminders.</td><td>This project; comes with the orchestrator and uses its scheduler. Built.</td></tr>
 </tbody></table></div>
 
 <h3>Rules a tool server follows</h3>
@@ -319,7 +319,7 @@ command = "jarvis-tool-music"
 
 [servers.reminders]
 command = "jarvis-tool-reminders"</code></pre></div>
-<p class="rail-note">The first section is what the setup script writes; the other two servers are not built yet. Adding a capability means adding a section here and restarting the orchestrator. <code>token_file</code> names a file that holds the token, so the token is never in this one.</p>
+<p class="rail-note">The setup script writes the first section and the reminders one; the music server is not built yet. Adding a capability means adding a section here and restarting the orchestrator. <code>token_file</code> names a file that holds the token, so the token is never in this one.</p>
 <div class="codeblock"><div class="cb-head"><span class="cb-title">what the LLM is offered</span><span class="cb-lang">json</span></div><pre><code class="language-json">{
   "name": "home_assistant__intent_HassTurnOff",
   "description": "Turns off/closes a device or entity. ...",
@@ -372,7 +372,9 @@ sequenceDiagram
 
 <h3>Reminders</h3>
 <p>A reminder carries words ("ring Mum") and has to survive restarts, so the orchestrator owns it. When it comes due, the orchestrator asks Home Assistant to announce the text on a particular puck. That announce action is the only way the server starts speaking by itself, and anything else that needs to interrupt you later will use the same path.</p>
-<p><strong>Built so far:</strong> the store, the scheduler and the delivery. A reminder is written to a small database file before it is confirmed, so one made before a restart still fires after it. It is spoken on the puck it was asked from; with no puck, a puck that is switched off, or if speaking fails, it appears as a notification in Home Assistant, and if Home Assistant is down it is tried again every thirty seconds. <strong>Not built yet:</strong> the tool that turns "remind me at six" into a reminder. Until then one can only be made by calling the orchestrator directly. Speaking has been tested against a stand-in for Home Assistant, not yet heard on a puck.</p>
+<p><strong>Built so far:</strong> the store, the scheduler and the delivery. A reminder is written to a small database file before it is confirmed, so one made before a restart still fires after it. It is spoken on the puck it was asked from; with no puck, a puck that is switched off, or if speaking fails, it appears as a notification in Home Assistant, and if Home Assistant is down it is tried again every thirty seconds. Speaking has been tested against a stand-in for Home Assistant, not yet heard on a puck; the notification has been tested against the real thing.</p>
+<h3>How "at six" is understood</h3>
+<p>The LLM is not trusted with date arithmetic; a small model gets it wrong. It passes the time and the day as you said them, and the reminders tool works out the moment from the clock and says it back ("Reminder set for 6 PM"), so a wrong one is heard. A time with no "am" or "pm" is the next time the clock shows it: "at six" said at two in the afternoon is six that evening, and said at eight in the evening it is six the next morning. On another day it is the one in waking hours, so "tomorrow at seven" is the morning and "tomorrow at six" the evening. "Remind me tomorrow" with no time is nine in the morning. With no time at all nothing is set, and Jarvis asks when.</p>
 <h3>Late and missed reminders</h3>
 <p>If the computer was off when a reminder fell due, what happens depends on how late it is. Up to an hour late it is still delivered, and says so: "A reminder that was due at 6 PM: ring Mum." Later than that it is recorded as missed and never spoken, because the moment has gone. Missed reminders stay on a list that can be asked for.</p>
 </div>

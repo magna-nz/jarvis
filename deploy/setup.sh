@@ -548,13 +548,25 @@ only = [
     "light__HassLightSet",
     "homeassistant__GetLiveContext",
 ]
+
+# Reminders: "remind me at six to ring Mum". The orchestrator keeps them and
+# this lets the LLM set, list and cancel them. A reminder that falls due is
+# spoken or shown through the Home Assistant above.
+# It comes with the orchestrator, which tells it where to call back.
+[servers.reminders]
+command = "jarvis-tool-reminders"
 TOML
       if [ -s "$tools_file" ]; then
-        log "wrote $tools_file, which connects the orchestrator to Home Assistant's tools"
+        log "wrote $tools_file, which connects the orchestrator to Home Assistant's tools and to reminders"
         log "Restart the orchestrator to pick it up."
       fi
     elif grep -q '^\[servers\.home-assistant\]' "$tools_file"; then
       log "$tools_file already has a home-assistant server; it is left as it is"
+      if ! grep -q '^\[servers\.reminders\]' "$tools_file"; then
+        log "It has no reminders server. To be able to ask for reminders, add to it:"
+        log "    [servers.reminders]"
+        log "    command = \"jarvis-tool-reminders\""
+      fi
     else
       log "$tools_file exists and has no home-assistant server. It is left as it is."
       log "To connect Home Assistant's tools, add to it:"

@@ -2,6 +2,8 @@
 
 import asyncio
 import logging
+import os
+import re
 import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -30,7 +32,7 @@ from .reminders import (
     utc,
 )
 from .sessions import SessionsFull, SessionStore
-from .tools import Toolbox, Tools, load_server_configs
+from .tools import ServerConfig, Toolbox, Tools, load_server_configs
 from .turn import Orchestrator
 
 log = logging.getLogger(__name__)
@@ -147,6 +149,12 @@ class RemindersResponse(BaseModel):
     reminders: list[ReminderResponse]
 
 
+# What Home Assistant calls a puck.
+_PUCK = re.compile(r"assist_satellite\.[a-z0-9_]{1,200}\Z")
+# Rooms whose puck is remembered; far more than a house has.
+_MAX_ROOMS = 200
+
+
 def create_app(
     settings: Settings | None = None,
     *,
@@ -167,11 +175,17 @@ def create_app(
     # Read here, not at startup, so a mistake in the file stops the service
     # with a clear message before it begins to listen.
     toolbox: Toolbox | None = None
+    # Home Assistant's address and token file, for speaking reminders.
+    ha_url, ha_token_file = settings.ha_url, settings.ha_token_file
     if tools is None:
         path = Path(settings.tools_config or "tools.toml")
         if settings.tools_config or path.is_file():
+            configs = load_server_configs(path)
+            if not ha_url:
+                ha_url, ha_token_file = _home_assistant_in(configs)
             toolbox = Toolbox.from_configs(
-                load_server_configs(path),
+                configs,
+                own_env=_for_our_tool_servers(settings),
                 call_timeout_seconds=settings.tool_timeout_seconds,
                 connect_timeout_seconds=settings.tool_connect_timeout_seconds,
                 retry_seconds=settings.tool_retry_seconds,
@@ -211,10 +225,10 @@ def create_app(
                 turn_timeout_seconds=settings.turn_timeout_seconds,
                 now=now,
             )
-            if deliverer is None and settings.ha_url:
+            if deliverer is None and ha_url:
                 home_assistant = HomeAssistantDelivery(
-                    settings.ha_url,
-                    settings.ha_token_file,
+                    ha_url,
+                    ha_token_file,
                     timeout_seconds=settings.ha_timeout_seconds,
                 )
             store = ReminderStore(settings.reminders_file, max_pending=settings.max_reminders)
@@ -233,7 +247,7 @@ def create_app(
                 "orchestrator ready: model=%s at %s; reminders through %s",
                 settings.llm_model,
                 httpx.URL(settings.llm_base_url).host,
-                "Home Assistant" if settings.ha_url else "the log only",
+                "Home Assistant" if ha_url else "the log only",
             )
             yield
         finally:
@@ -250,6 +264,8 @@ def create_app(
                 await owned.aclose()
 
     app = FastAPI(title="Jarvis orchestrator", lifespan=lifespan)
+    # The puck last heard from in each room, by the room's name.
+    pucks: dict[str, str] = {}
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request: Request, error: RequestValidationError) -> JSONResponse:
@@ -294,6 +310,13 @@ def create_app(
                 422, "text_too_long", f"text is longer than {settings.max_text_length} characters"
             )
         orchestrator: Orchestrator = request.app.state.orchestrator
+        if body.room and body.satellite_id and _PUCK.match(body.satellite_id):
+            # Where to speak in that room later: a tool is told the room, not
+            # the puck, so a reminder made in this turn finds its puck here.
+            pucks.pop(body.room, None)
+            pucks[body.room] = body.satellite_id
+            while len(pucks) > _MAX_ROOMS:
+                pucks.pop(next(iter(pucks)))
         try:
             result = await orchestrator.converse(
                 body.text, session_id=body.session_id, room=body.room
@@ -335,7 +358,7 @@ def create_app(
                 body.due.timestamp(),
                 now=clock(),
                 room=body.room,
-                satellite_id=body.satellite_id,
+                satellite_id=body.satellite_id or (pucks.get(body.room) if body.room else None),
             )
         except ReminderError as error:
             return _error(422, "invalid_reminder", str(error))
@@ -367,6 +390,46 @@ def create_app(
         return ReminderResponse.of(cancelled)
 
     return app
+
+
+def _home_assistant_in(configs: dict[str, ServerConfig]) -> tuple[str, str]:
+    """Home Assistant's address and token file, from the tool server called
+    `home-assistant` if there is one with a token in a file. So the one
+    section deploy/setup.sh writes is enough for reminders to be spoken, and
+    HA_URL is only for a Home Assistant that is not also a tool server."""
+    config = configs.get("home-assistant")
+    if config is None or not config.url or not config.token_file:
+        return "", ""
+    # Its tool server is at <address>/api/mcp..., so the address is what
+    # comes before that, whatever path Home Assistant is served under.
+    base, found, _ = config.url.strip().partition("/api/mcp")
+    try:
+        address = httpx.URL(base)
+        usable = found and address.scheme in ("http", "https") and address.host
+        usable = usable and not address.query and not address.fragment
+    except Exception:  # whatever an odd address raises: it is just not used
+        usable = False
+    if not usable:
+        log.warning("the home-assistant tool server's address is not one reminders can use")
+        return "", ""
+    return base.rstrip("/"), config.token_file
+
+
+def _for_our_tool_servers(settings: Settings) -> dict[str, str]:
+    """What a tool server started as a process is told: where to call the
+    orchestrator back, and the time zone it keeps, so the two agree on what
+    "six" means."""
+    host = settings.orchestrator_host.strip()
+    if host in ("0.0.0.0", "", "*"):
+        host = "127.0.0.1"
+    elif host == "::":
+        host = "::1"
+    if ":" in host:
+        host = f"[{host}]"
+    env = {"JARVIS_URL": f"http://{host}:{settings.orchestrator_port}"}
+    if os.environ.get("TZ"):
+        env["TZ"] = os.environ["TZ"]
+    return env
 
 
 def _error(status: int, code: str, message: str) -> JSONResponse:
