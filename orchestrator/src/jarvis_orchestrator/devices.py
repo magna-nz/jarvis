@@ -72,6 +72,7 @@ def parse_live_context(text: str) -> list[Device] | None:
     for line in text.splitlines():
         if line.startswith("- "):
             found.append({})
+            key = None
             line = "  " + line[2:]
         if not found or not line.startswith("  "):
             continue
@@ -124,14 +125,18 @@ def _unquoted(value: str) -> str:
     return value
 
 
-def named_not_in(devices: Sequence[Device], arguments: dict[str, Any]) -> dict[str, Any]:
-    """Puts right a call that takes the first word of a device's name for an
+def named_not_in(
+    devices: Sequence[Device], arguments: dict[str, Any], *, room: str | None = None
+) -> dict[str, Any]:
+    """Puts right a call that takes the start of a device's name for an
     area: "the ceiling lights" sent as the lights in the area Ceiling.
 
     Only when it cannot be what was meant and there is one thing it can be:
-    no area is called that, and exactly one device of that kind has a name
-    that starts with it. The call then names that device. Anything else is
-    returned as it came.
+    no area is called that, it is not the room the request came from, and
+    exactly one device of that kind is called that, or that and one word
+    more: the word the model took for the kind of thing. The call then names
+    that device. Anything else is returned as it came, so "upstairs" or half
+    of a room's name is never turned into one device.
     """
     if not devices or not isinstance(arguments, dict):
         return arguments
@@ -143,6 +148,9 @@ def named_not_in(devices: Sequence[Device], arguments: dict[str, Any]) -> dict[s
     domains = [] if given is None else [given] if isinstance(given, str) else given
     if not said or not isinstance(domains, list) or not all(isinstance(d, str) for d in domains):
         return arguments
+    if isinstance(room, str) and said == _folded(room):
+        # The model is told to pass the room it is in. That is a room.
+        return arguments
     if any(said == _folded(known) for device in devices for known in device.areas):
         return arguments
     found = [
@@ -153,7 +161,11 @@ def named_not_in(devices: Sequence[Device], arguments: dict[str, Any]) -> dict[s
             fits := [
                 name
                 for name in device.names
-                if _folded(name) == said or _folded(name).startswith(said + " ")
+                if _folded(name) == said
+                or (
+                    _folded(name).startswith(said + " ")
+                    and " " not in _folded(name)[len(said) + 1 :]
+                )
             ]
         )
     ]

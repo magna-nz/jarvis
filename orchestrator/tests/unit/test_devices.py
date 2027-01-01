@@ -58,6 +58,13 @@ def test_an_answer_with_a_device_that_cannot_be_counted_is_not_used(answer):
     assert parse_live_context(answer) is None
 
 
+@pytest.mark.parametrize(
+    "answer", ["- names: A\n-    foo\n", "-    foo", "- names: A\n  attributes:\n-     x\n     y"]
+)
+def test_a_line_that_continues_nothing_is_passed_over(answer):
+    assert parse_live_context(answer) in ([], [Device(("A",), (), "")])
+
+
 def test_a_long_value_wrapped_onto_the_next_line_is_read_whole():
     answer = (
         "- names: Lamp, Standard Lamp, The Tall One, Desk\n    Lamp\n  domain: light\n"
@@ -106,6 +113,9 @@ HOUSE = [
     device("Bulb", "Front  Room"),
     # One device with two names that both fit.
     device("Shed Lamp, Shed Light", "Garden"),
+    device("Upstairs Hall Light", "Landing"),
+    device("Dining Room Lamp", "Dining Room"),
+    device("Garage Door", "", "cover"),
 ]
 
 
@@ -123,6 +133,12 @@ HOUSE = [
         ({"area": "Desk"}, None),
         ({"area": "Hall"}, None),
         ({"area": "Shed"}, {"name": "Shed Lamp"}),
+        ({"area": "Garage"}, {"name": "Garage Door"}),
+        # More than one word is left of the name: a floor, or half of a
+        # room's name, is not a device.
+        ({"area": "Upstairs", "domain": ["light"]}, None),
+        ({"area": "Dining"}, None),
+        ({"area": "Front", "domain": ["light"]}, None),
         # A real area is what was meant, whatever is also called that, and
         # by any of its names, however it is spaced.
         ({"area": "Kitchen", "domain": ["light"]}, None),
@@ -160,6 +176,15 @@ def test_a_device_name_taken_for_an_area_is_put_right(arguments, expected):
 @pytest.mark.parametrize("arguments", [None, [], "area", 5])
 def test_what_is_not_a_set_of_arguments_is_left_alone(arguments):
     assert named_not_in(HOUSE, arguments) is arguments
+
+
+def test_the_room_the_request_came_from_is_a_room():
+    arguments = {"area": "Reading", "domain": ["light"]}
+    assert named_not_in(HOUSE, arguments, room=" reading ") is arguments
+    assert named_not_in(HOUSE, arguments, room="Kitchen") == {
+        "name": "Reading Lamp",
+        "domain": ["light"],
+    }
 
 
 def test_with_no_list_nothing_is_changed():

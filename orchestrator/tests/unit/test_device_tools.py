@@ -330,12 +330,23 @@ async def test_the_room_the_request_came_from_is_never_taken_for_a_name(named_ho
     assert calls()[-1]["area"] == "Reading" and calls()[-1]["name"] is None
 
 
+async def test_the_room_the_model_passed_as_it_was_told_to_is_not_a_name(named_home):
+    box, _, off, calls = named_home
+    result = await box.call(OFF, '{"area": "Reading", "domain": ["light"]}', room="Reading")
+    assert not result.ok and off() == set()
+    assert calls()[-1]["area"] == "Reading"
+
+
 async def test_one_servers_names_are_not_used_on_another(named_home):
+    import dataclasses
+
     box, devices, off, _ = named_home
     known = devices.known()["home-assistant"]
-    box.devices = lambda: {"another-server": known}
-    result = await box.call(OFF, '{"area": "Ceiling", "domain": ["light"]}', room=None)
+    tools = dataclasses.replace(box.snapshot(), devices={"another-server": known})
+    result = await tools.call(OFF, '{"area": "Ceiling", "domain": ["light"]}', room=None)
     assert not result.ok and "area does not exist" in result and off() == set()
+    tools = dataclasses.replace(tools, devices={"home-assistant": known})
+    assert (await tools.call(OFF, '{"area": "Ceiling", "domain": ["light"]}', room=None)).ok
 
 
 async def test_a_list_is_not_used_once_its_server_stops_offering_the_tool(named_home):

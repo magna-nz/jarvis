@@ -979,7 +979,8 @@ class TurnTools:
         area_given = bool(parsed.get("area"))
         parsed = aim_at_devices(tool, parsed, room)
         if tool.finds_devices and area_given:
-            parsed = named_not_in(self.devices.get(getattr(server, "name", ""), ()), parsed)
+            known = self.devices.get(getattr(server, "name", ""), ())
+            parsed = named_not_in(known, parsed, room=room)
         worked, text = await server.call(tool, parsed)
         if not worked and isinstance(text, Refusal):
             # Only after the server answered: a call that timed out may
