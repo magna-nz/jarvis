@@ -1,7 +1,7 @@
 """One turn: what was said goes in, what to say comes out (SPEC.md, 4.2).
 
-Tools are not called yet; that is the next component. The loop is written so
-that they slot in between the LLM call and the reply.
+The LLM may ask for tools on the way: each is run, its result goes back to
+the LLM, and that repeats until the LLM answers in words.
 """
 
 import logging
@@ -9,10 +9,12 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
 from .llm import LLM, LLMError, Message
 from .prompt import build_system_prompt
 from .sessions import SessionStore
+from .tools import Tools
 
 log = logging.getLogger(__name__)
 
@@ -66,10 +68,14 @@ class Orchestrator:
         llm: LLM,
         sessions: SessionStore,
         *,
+        tools: Tools | None = None,
+        max_tool_calls: int = 5,
         now: Callable[[], datetime] = datetime.now,
     ) -> None:
         self._llm = llm
         self._sessions = sessions
+        self._tools = tools
+        self._max_tool_calls = max_tool_calls
         self._now = now
 
     async def converse(
@@ -82,16 +88,60 @@ class Orchestrator:
         can simply ask again.
         """
         async with self._sessions.use(session_id) as session:
+            # The tools are read once, so the list the LLM was shown is the
+            # list its calls are checked against for the whole turn.
+            specs = self._tools.specs() if self._tools else []
+            system = build_system_prompt(room=room, now=self._now(), has_tools=bool(specs))
             messages: list[Message] = [
-                {"role": "system", "content": build_system_prompt(room=room, now=self._now())},
+                {"role": "system", "content": system},
                 *session.history,
                 {"role": "user", "content": text},
             ]
-            reply = clean_reply(await self._llm.complete(messages))
-            if not reply:
-                raise LLMError("the LLM's answer had nothing to say once its reasoning was removed")
+            reply, calls_made = await self._run(messages, specs, room)
+            # Only what was said and what was answered is remembered. The
+            # tool traffic in between is not needed to follow the conversation.
             self._sessions.record(session, text, reply)
         log.info(
-            "turn session=%s room=%s exchanges=%d", session.id, room, len(session.history) // 2
+            "turn session=%s room=%s exchanges=%d tool_calls=%d",
+            session.id,
+            room,
+            len(session.history) // 2,
+            calls_made,
         )
         return TurnResult(reply=reply, session_id=session.id)
+
+    async def _run(
+        self, messages: list[Message], specs: list[dict[str, Any]], room: str | None
+    ) -> tuple[str, int]:
+        """Asks the LLM, runs the tools it wants, and repeats until it answers
+        in words. Returns the reply and how many tool calls were made."""
+        calls_made = 0
+        while True:
+            # Once the limit is reached the tools are withdrawn, so the next
+            # answer has to be words. Each round with tools makes at least one
+            # call, so this loop runs at most max_tool_calls + 1 times.
+            offered = specs if calls_made < self._max_tool_calls else []
+            answer = await self._llm.complete(messages, offered or None)
+            if not answer.tool_calls:
+                reply = clean_reply(answer.content)
+                if not reply:
+                    raise LLMError(
+                        "the LLM's answer had nothing to say once its reasoning was removed"
+                    )
+                return reply, calls_made
+            if not offered or self._tools is None:
+                raise LLMError("the LLM asked for a tool when none was offered")
+
+            messages.append(answer.as_message())
+            for call in answer.tool_calls:
+                if calls_made >= self._max_tool_calls:
+                    result = (
+                        "Error: too many tool calls for one request. Answer with what you have."
+                    )
+                else:
+                    calls_made += 1
+                    result = await self._tools.call(call.name, call.arguments, room=room)
+                    log.info(
+                        "tool call name=%s ok=%s", call.name[:80], not result.startswith("Error:")
+                    )
+                messages.append({"role": "tool", "tool_call_id": call.id, "content": result})

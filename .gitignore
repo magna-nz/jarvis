@@ -20,6 +20,9 @@ deploy/ha-outgoing.*
 # The record setup.sh keeps of each run.
 deploy/setup.log
 
+# The orchestrator's tool servers: local addresses and commands
+orchestrator/tools.toml
+
 # Python
 .venv/
 __pycache__/

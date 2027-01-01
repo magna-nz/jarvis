@@ -4,6 +4,8 @@ import logging
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime
+from pathlib import Path
+from typing import Any
 
 import httpx
 from fastapi import FastAPI, Request
@@ -15,6 +17,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from .config import Settings
 from .llm import LLM, LLMError, LLMUnavailable, OpenAICompatibleLLM
 from .sessions import SessionsFull, SessionStore
+from .tools import Toolbox, Tools, load_server_configs
 from .turn import Orchestrator
 
 log = logging.getLogger(__name__)
@@ -73,11 +76,26 @@ def create_app(
     settings: Settings | None = None,
     *,
     llm: LLM | None = None,
+    tools: Tools | None = None,
     now: Callable[[], datetime] = datetime.now,
 ) -> FastAPI:
     """Builds the service. Tests pass their own LLM; otherwise one is made
     from the settings and closed when the service stops."""
     settings = settings or Settings()
+
+    # Read here, not at startup, so a mistake in the file stops the service
+    # with a clear message before it begins to listen.
+    toolbox: Toolbox | None = None
+    if tools is None:
+        path = Path(settings.tools_config or "tools.toml")
+        if settings.tools_config or path.is_file():
+            toolbox = Toolbox.from_configs(
+                load_server_configs(path),
+                call_timeout_seconds=settings.tool_timeout_seconds,
+                connect_timeout_seconds=settings.tool_connect_timeout_seconds,
+                retry_seconds=settings.tool_retry_seconds,
+                max_result_chars=settings.max_tool_result_chars,
+            )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -95,7 +113,16 @@ def create_app(
             max_exchanges=settings.session_max_exchanges,
             max_count=settings.session_max_count,
         )
-        app.state.orchestrator = Orchestrator(llm or owned, sessions, now=now)
+        if toolbox is not None:
+            await toolbox.start(wait_seconds=settings.tool_connect_timeout_seconds)
+            log.info("tool servers: %s", toolbox.status() or "none")
+        app.state.orchestrator = Orchestrator(
+            llm or owned,
+            sessions,
+            tools=tools or toolbox,
+            max_tool_calls=settings.max_tool_calls_per_turn,
+            now=now,
+        )
         # The host only: the address may carry a user name and password.
         log.info(
             "orchestrator ready: model=%s at %s",
@@ -105,6 +132,8 @@ def create_app(
         try:
             yield
         finally:
+            if toolbox is not None:
+                await toolbox.aclose()
             if owned is not None:
                 await owned.aclose()
 
@@ -134,9 +163,14 @@ def create_app(
         return response
 
     @app.get("/healthz")
-    async def healthz() -> dict[str, str]:
-        """Says the service is up. It does not call the LLM."""
-        return {"status": "ok", "model": settings.llm_model}
+    async def healthz() -> dict[str, Any]:
+        """Says the service is up, and which tool servers are connected. It
+        does not call the LLM."""
+        return {
+            "status": "ok",
+            "model": settings.llm_model,
+            "tool_servers": toolbox.status() if toolbox is not None else {},
+        }
 
     @app.post("/v1/converse", response_model=ConverseResponse)
     async def converse(body: ConverseRequest, request: Request) -> ConverseResponse | JSONResponse:

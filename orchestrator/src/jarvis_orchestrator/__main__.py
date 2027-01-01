@@ -3,16 +3,22 @@
 import logging
 
 import uvicorn
+from pydantic import ValidationError
 
 from .app import create_app
 from .config import Settings
+from .tools import ToolConfigError
 
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
-    settings = Settings()
+    try:
+        settings = Settings()
+        app = create_app(settings)
+    except (ValidationError, ToolConfigError) as error:
+        raise SystemExit(f"jarvis-orchestrator: {error}") from None
     uvicorn.run(
-        create_app(settings),
+        app,
         host=settings.orchestrator_host,
         port=settings.orchestrator_port,
         log_level="info",

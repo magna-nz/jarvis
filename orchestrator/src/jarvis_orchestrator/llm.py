@@ -6,12 +6,17 @@ POST {base_url}/chat/completions must work (SPEC.md, section 5.2).
 
 import asyncio
 import json
-from typing import Protocol
+from dataclasses import dataclass, field
+from typing import Any, Protocol
 
 import httpx
 
-# One chat message, as the API takes it: {"role": ..., "content": ...}.
-Message = dict[str, str]
+# One chat message, as the API takes it: {"role": ..., "content": ...}, plus
+# "tool_calls" on an assistant message and "tool_call_id" on a tool's result.
+Message = dict[str, Any]
+
+# More tool calls than this in one answer means the model has gone wrong.
+MAX_TOOL_CALLS_PER_REPLY = 20
 
 # The most an answer may be, as sent. A spoken reply is a few hundred bytes;
 # this only stops a broken server from filling memory.
@@ -26,9 +31,45 @@ class LLMUnavailable(LLMError):
     """The LLM could not be reached, or did not answer in time."""
 
 
+@dataclass(frozen=True)
+class ToolCall:
+    id: str
+    name: str
+    # The arguments as the model wrote them: JSON text, not yet checked.
+    arguments: str
+
+
+@dataclass(frozen=True)
+class LLMReply:
+    """What the model answered: words, or tools it wants run first."""
+
+    content: str = ""
+    tool_calls: list[ToolCall] = field(default_factory=list)
+
+    def as_message(self) -> Message:
+        """The reply as an assistant message, to send back with tool results."""
+        message: Message = {"role": "assistant", "content": self.content}
+        if self.tool_calls:
+            message["tool_calls"] = [
+                {
+                    "id": call.id,
+                    "type": "function",
+                    "function": {"name": call.name, "arguments": call.arguments},
+                }
+                for call in self.tool_calls
+            ]
+        return message
+
+
 class LLM(Protocol):
-    async def complete(self, messages: list[Message]) -> str:
-        """Returns the assistant's reply to the conversation so far."""
+    async def complete(
+        self, messages: list[Message], tools: list[dict[str, Any]] | None = None
+    ) -> LLMReply:
+        """Returns the assistant's reply to the conversation so far.
+
+        With `tools`, the reply may be tool calls in place of words. Without,
+        it is always words.
+        """
         ...
 
 
@@ -59,8 +100,12 @@ class OpenAICompatibleLLM:
     async def aclose(self) -> None:
         await self._client.aclose()
 
-    async def complete(self, messages: list[Message]) -> str:
+    async def complete(
+        self, messages: list[Message], tools: list[dict[str, Any]] | None = None
+    ) -> LLMReply:
         body: dict[str, object] = {"model": self.model, "messages": messages, "stream": False}
+        if tools:
+            body["tools"] = tools
         if self.reasoning_effort:
             body["reasoning_effort"] = self.reasoning_effort
         loop = asyncio.get_running_loop()
@@ -85,18 +130,36 @@ class OpenAICompatibleLLM:
             detail = " ".join(raw[:400].decode("utf-8", "replace").split())[:200]
             raise LLMError(f"the LLM answered HTTP {status}: {detail}")
         try:
-            content = json.loads(raw)["choices"][0]["message"]["content"]
-        except (ValueError, KeyError, IndexError, TypeError, RecursionError) as error:
+            message = json.loads(raw)["choices"][0]["message"]
+            content = message.get("content")
+            raw_calls = message.get("tool_calls")
+        except (
+            ValueError,
+            KeyError,
+            IndexError,
+            TypeError,
+            AttributeError,
+            RecursionError,
+        ) as error:
             raise LLMError("the LLM's answer was not a chat completion") from error
-        if not isinstance(content, str) or not content.strip():
+
+        calls = _tool_calls(raw_calls)
+        if calls and not tools:
+            raise LLMError("the LLM asked for a tool when none was offered")
+        if calls:
+            # Words beside a tool call are the model thinking aloud.
+            content = content if isinstance(content, str) else ""
+        elif not isinstance(content, str) or not content.strip():
             raise LLMError("the LLM's answer had no text")
         try:
             content.encode("utf-8")
+            for call in calls:
+                f"{call.id}{call.name}{call.arguments}".encode()
         except UnicodeEncodeError as error:
             # A lone surrogate: it could be neither sent back to the caller
             # nor sent to the LLM again as history.
             raise LLMError("the LLM's answer was not valid text") from error
-        return content
+        return LLMReply(content=content, tool_calls=calls)
 
     def _too_slow(self) -> LLMUnavailable:
         return LLMUnavailable(f"the LLM did not answer within {self._timeout_seconds:g} seconds")
@@ -122,3 +185,31 @@ class OpenAICompatibleLLM:
                     raise TimeoutError
                 chunks.append(chunk)
             return response.status_code, b"".join(chunks)
+
+
+def _tool_calls(raw: object) -> list[ToolCall]:
+    """The tool calls in an answer, checked. Raises LLMError if malformed."""
+    if raw is None or raw == []:
+        return []
+    if not isinstance(raw, list) or len(raw) > MAX_TOOL_CALLS_PER_REPLY:
+        raise LLMError("the LLM's tool calls were not usable")
+    calls: list[ToolCall] = []
+    for number, item in enumerate(raw):
+        function = item.get("function") if isinstance(item, dict) else None
+        name = function.get("name") if isinstance(function, dict) else None
+        if not isinstance(name, str) or not name:
+            raise LLMError("the LLM's tool calls were not usable")
+        arguments = function.get("arguments", "")
+        if arguments is None:
+            arguments = ""
+        elif not isinstance(arguments, str):
+            # Some servers send the arguments as an object, not as JSON text.
+            try:
+                arguments = json.dumps(arguments)
+            except (TypeError, ValueError) as error:
+                raise LLMError("the LLM's tool calls were not usable") from error
+        call_id = item.get("id")
+        if not isinstance(call_id, str) or not call_id:
+            call_id = f"call_{number}"
+        calls.append(ToolCall(id=call_id, name=name, arguments=arguments))
+    return calls

@@ -24,7 +24,7 @@ async def test_it_posts_a_chat_completion_and_returns_the_text():
         seen["auth"] = request.headers.get("authorization")
         return httpx.Response(200, json=completion("Hi there."))
 
-    assert await client(handler).complete(MESSAGES) == "Hi there."
+    assert (await client(handler).complete(MESSAGES)).content == "Hi there."
     assert seen["url"] == "http://llm.test/v1/chat/completions"
     assert seen["body"] == {"model": "test-model", "messages": MESSAGES, "stream": False}
     assert seen["auth"] is None
@@ -82,7 +82,7 @@ async def test_an_error_status_is_a_failure_that_names_the_status():
         httpx.Response(200, json={"choices": []}),
         httpx.Response(200, json={"unexpected": True}),
         httpx.Response(200, json=[1, 2, 3]),
-        httpx.Response(200, json={"choices": [{"message": {}}]}),
+        httpx.Response(200, json={"choices": [{"message": "hello"}]}),
     ],
 )
 async def test_an_answer_that_is_not_a_chat_completion_is_a_failure(response):
@@ -113,3 +113,105 @@ async def test_a_timeout_means_the_llm_is_unavailable():
 
     with pytest.raises(LLMUnavailable, match="did not answer within"):
         await client(handler).complete(MESSAGES)
+
+
+# --- tool calls
+
+TOOLS = [{"type": "function", "function": {"name": "lamp", "description": "", "parameters": {}}}]
+
+
+def tool_reply(*calls: dict, content=None) -> dict:
+    return {
+        "choices": [
+            {"message": {"role": "assistant", "content": content, "tool_calls": list(calls)}}
+        ]
+    }
+
+
+def call(name="lamp", arguments='{"state": "on"}', **extra) -> dict:
+    return {
+        "id": "abc",
+        "type": "function",
+        "function": {"name": name, "arguments": arguments},
+    } | extra
+
+
+async def test_tools_are_sent_when_offered_and_left_out_when_not():
+    bodies = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, json=completion("ok"))
+
+    await client(handler).complete(MESSAGES, TOOLS)
+    await client(handler).complete(MESSAGES)
+    await client(handler).complete(MESSAGES, [])
+    assert bodies[0]["tools"] == TOOLS
+    assert "tools" not in bodies[1] and "tools" not in bodies[2]
+
+
+async def test_a_tool_call_is_read_and_needs_no_text():
+    reply = await client(lambda r: httpx.Response(200, json=tool_reply(call()))).complete(
+        MESSAGES, TOOLS
+    )
+    assert reply.content == ""
+    assert [(c.id, c.name, c.arguments) for c in reply.tool_calls] == [
+        ("abc", "lamp", '{"state": "on"}')
+    ]
+    assert reply.as_message() == {
+        "role": "assistant",
+        "content": "",
+        "tool_calls": [
+            {
+                "id": "abc",
+                "type": "function",
+                "function": {"name": "lamp", "arguments": '{"state": "on"}'},
+            }
+        ],
+    }
+
+
+async def test_arguments_sent_as_an_object_and_a_missing_id_are_accepted():
+    raw = {"function": {"name": "lamp", "arguments": {"state": "on"}}}
+    reply = await client(lambda r: httpx.Response(200, json=tool_reply(raw, raw))).complete(
+        MESSAGES, TOOLS
+    )
+    assert [(c.id, c.arguments) for c in reply.tool_calls] == [
+        ("call_0", '{"state": "on"}'),
+        ("call_1", '{"state": "on"}'),
+    ]
+
+
+async def test_an_empty_tool_call_list_is_an_ordinary_answer():
+    body = {"choices": [{"message": {"content": "Paris.", "tool_calls": []}}]}
+    reply = await client(lambda r: httpx.Response(200, json=body)).complete(MESSAGES, TOOLS)
+    assert reply.content == "Paris." and reply.tool_calls == []
+
+
+@pytest.mark.parametrize(
+    "calls",
+    [
+        "lamp",
+        [{"function": {"name": ""}}],
+        [{"function": {"arguments": "{}"}}],
+        [{"function": "lamp"}],
+        ["lamp"],
+        [call()] * 21,
+    ],
+)
+async def test_malformed_tool_calls_are_a_failure(calls):
+    body = {"choices": [{"message": {"content": None, "tool_calls": calls}}]}
+    with pytest.raises(LLMError, match="tool calls were not usable"):
+        await client(lambda r: httpx.Response(200, json=body)).complete(MESSAGES, TOOLS)
+
+
+async def test_a_tool_call_when_none_was_offered_is_a_failure():
+    with pytest.raises(LLMError, match="none was offered"):
+        await client(lambda r: httpx.Response(200, json=tool_reply(call()))).complete(MESSAGES)
+
+
+async def test_broken_unicode_in_a_tool_call_is_a_failure():
+    function = b'{"name":"lamp","arguments":"\\ud800"}'
+    raw = b'{"choices":[{"message":{"tool_calls":[{"id":"a","function":' + function + b"}]}}]}"
+    with pytest.raises(LLMError, match="not valid text"):
+        await client(lambda r: httpx.Response(200, content=raw)).complete(MESSAGES, TOOLS)
