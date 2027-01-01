@@ -77,9 +77,15 @@ class Deliverer(Protocol):
 
 
 class LogOnly:
-    """Delivery when there is nothing to speak through: the log is it."""
+    """Delivery when there is nothing to speak through: the log is it.
+
+    Written as a warning, so it is still seen with LOG_LEVEL=warning, and
+    written here, before the reminder is recorded as delivered, so stopping
+    in between repeats it at the next start and never loses it.
+    """
 
     async def deliver(self, reminder: Reminder, words: str) -> str:
+        log.warning("reminder %d, with nothing to speak through: %s", reminder.id, words)
         return "logged"
 
 
@@ -119,6 +125,9 @@ class ReminderStore:
     def __init__(self, path: str | Path, *, max_pending: int = 200) -> None:
         self._max_pending = max_pending
         self._lock = threading.Lock()
+        if str(path).strip().startswith(":"):
+            # ":memory:" and its like are SQLite's names for nowhere at all.
+            raise ReminderStoreError(_cannot_use(path, "is not the path of a file"))
         try:
             self._db = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
         except sqlite3.Error:
@@ -130,6 +139,13 @@ class ReminderStore:
                 raise ReminderStoreError(
                     _cannot_use(path, "was written by a newer version of the orchestrator")
                 )
+            tables = {
+                row[0]
+                for row in self._db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+            }
+            if tables - {"sqlite_sequence"} and "reminders" not in tables:
+                # Some other database: not ours to add a table to.
+                raise ReminderStoreError(_cannot_use(path, "is not a file of reminders"))
             self._db.execute(
                 """CREATE TABLE IF NOT EXISTS reminders (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -142,6 +158,11 @@ class ReminderStore:
                     finished REAL,
                     how TEXT
                 )"""
+            )
+            # Fails if a table of that name is not the one made above.
+            self._db.execute(
+                "SELECT id, text, due, room, satellite_id, state, created, finished, how"
+                " FROM reminders LIMIT 0"
             )
             self._db.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
         except sqlite3.Error:
@@ -165,7 +186,7 @@ class ReminderStore:
         satellite_id: str | None = None,
     ) -> Reminder:
         text = " ".join(text.split())
-        if not text:
+        if not any(c.isalnum() for c in text):
             raise ReminderError("A reminder needs something to say.")
         if len(text) > MAX_TEXT_LENGTH:
             raise ReminderError(f"A reminder can be at most {MAX_TEXT_LENGTH} characters long.")
@@ -250,11 +271,13 @@ class ReminderStore:
         self._db.execute("BEGIN IMMEDIATE")
         try:
             yield
-        except BaseException:
-            self._db.execute("ROLLBACK")
-            raise
-        else:
             self._db.execute("COMMIT")
+        except BaseException:
+            # A commit that fails can leave the transaction open, and the
+            # next write would then fail too.
+            if self._db.in_transaction:
+                self._db.execute("ROLLBACK")
+            raise
 
 
 def _reminder(row: sqlite3.Row) -> Reminder:
@@ -282,7 +305,8 @@ class Scheduler:
     was off, or nothing could deliver it for that long) is recorded as missed
     and not spoken: the moment has gone. One found sooner is delivered, and
     says when it was due if it is more than a minute late. A delivery that
-    fails is tried again every `retry_seconds` until that limit.
+    fails is tried again every `retry_seconds` until that limit, and does
+    not hold up the others.
     """
 
     def __init__(
@@ -293,12 +317,16 @@ class Scheduler:
         late_seconds: float = 3600.0,
         retry_seconds: float = 30.0,
         clock: Callable[[], float] = time.time,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self._store = store
         self._deliverer = deliverer
         self._late_seconds = late_seconds
         self._retry_seconds = retry_seconds
         self._clock = clock
+        self._monotonic = monotonic
+        # When each reminder that failed may be tried again, by id.
+        self._retry_at: dict[int, float] = {}
         self._changed = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
 
@@ -339,26 +367,40 @@ class Scheduler:
     async def fire_due(self) -> float | None:
         """Delivers what is due now. Returns the seconds until there is more
         to do, or None when nothing is waiting."""
-        failed = False
-        for reminder in await asyncio.to_thread(self._store.due, self._clock()):
+        for found in await asyncio.to_thread(self._store.due, self._clock()):
+            if self._retry_at.get(found.id, 0.0) > self._monotonic():
+                continue
+            # Read again: delivering the ones before it took time, and it may
+            # have been cancelled meanwhile.
+            reminder = await asyncio.to_thread(self._store.get, found.id)
             now = self._clock()
-            late = max(0.0, now - reminder.due)
+            if reminder is None or reminder.state != "pending" or reminder.due > now:
+                continue
+            late = now - reminder.due
             if late > self._late_seconds:
+                self._retry_at.pop(reminder.id, None)
                 await self._finish(reminder, "missed", late=late)
                 continue
             try:
                 how = await self._deliverer.deliver(reminder, spoken(reminder, now))
             except DeliveryError as error:
-                failed = True
+                self._retry_at[reminder.id] = self._monotonic() + self._retry_seconds
                 log.warning("reminder %d not delivered yet: %s", reminder.id, error)
                 continue
+            self._retry_at.pop(reminder.id, None)
             await self._finish(reminder, "delivered", late=late, how=how)
-        next_due = await asyncio.to_thread(self._store.next_due)
-        if next_due is None:
-            return None
-        wait = max(0.0, next_due - self._clock())
-        # A reminder still due is one that failed: wait before the next try.
-        return max(wait, self._retry_seconds) if failed else wait
+        return await self._until_next()
+
+    async def _until_next(self) -> float | None:
+        pending = await asyncio.to_thread(self._store.listed, "pending")
+        waiting = {reminder.id for reminder in pending}
+        self._retry_at = {id_: at for id_, at in self._retry_at.items() if id_ in waiting}
+        now, monotonic = self._clock(), self._monotonic()
+        waits = [
+            max(0.0, reminder.due - now, self._retry_at.get(reminder.id, monotonic) - monotonic)
+            for reminder in pending
+        ]
+        return min(waits) if waits else None
 
     async def _finish(
         self, reminder: Reminder, state: State, *, late: float, how: str | None = None
@@ -369,6 +411,8 @@ class Scheduler:
         if done is None:
             # Cancelled while it was being delivered.
             return
+        # Never the words: they may have been spoken in a room. A missed
+        # reminder's words are in the list of missed reminders.
         record = {
             "id": reminder.id,
             "state": state,
@@ -376,9 +420,6 @@ class Scheduler:
             "room": reminder.room,
             "late_s": round(late, 1),
         }
-        if how == "logged" or state == "missed":
-            # Nothing else will show what it was.
-            record["text"] = reminder.text
         log.info("reminder %s", json.dumps(record, ensure_ascii=False))
 
 

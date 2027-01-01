@@ -19,11 +19,19 @@ def reminder(satellite_id: str | None = "assist_satellite.kitchen") -> Reminder:
 class HomeAssistant:
     """Answers service calls from a table of statuses, and remembers them."""
 
-    def __init__(self, **status: int | Exception) -> None:
+    def __init__(self, puck: str | None = "idle", **status: int | Exception) -> None:
         self.status = status
+        # The state of every puck asked about; None means there is no such puck.
+        self.puck = puck
+        self.asked: list[str] = []
         self.calls: list[tuple[str, dict, str | None]] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            self.asked.append(request.url.path.removeprefix("/api/states/"))
+            if self.puck is None:
+                return httpx.Response(404, json={"message": "Entity not found."})
+            return httpx.Response(200, json={"state": self.puck})
         action = request.url.path.removeprefix("/api/services/")
         self.calls.append(
             (action, json.loads(request.content), request.headers.get("authorization"))
@@ -57,6 +65,24 @@ async def test_a_reminder_with_a_puck_is_announced_on_it(token_file):
             f"Bearer {TOKEN}",
         )
     ]
+
+
+@pytest.mark.parametrize("state", ["unavailable", "unknown", None])
+async def test_a_puck_that_is_off_or_gone_is_not_announced_to(token_file, state):
+    """Home Assistant answers such an announcement with "done", having said
+    nothing, so it must not be asked to."""
+    ha = HomeAssistant(puck=state)
+    assert await delivery(ha, token_file).deliver(reminder(), "words") == "notified"
+    assert ha.asked == ["assist_satellite.kitchen"]
+    assert [call[0] for call in ha.calls] == ["persistent_notification/create"]
+
+
+def test_no_proxy_from_the_environment_is_given_the_token(token_file, monkeypatch):
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy.test:3128")
+    monkeypatch.setenv("ALL_PROXY", "http://proxy.test:3128")
+    out = HomeAssistantDelivery("http://ha.test:8123", token_file)
+    assert out._http.trust_env is False
+    assert not [pattern for pattern, proxy in out._http._mounts.items() if proxy is not None]
 
 
 async def test_with_no_puck_it_is_shown_as_a_notification(token_file):

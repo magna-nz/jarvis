@@ -7,10 +7,11 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import httpx
 from fastapi import FastAPI, Request
+from fastapi import Path as PathParam
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
@@ -241,7 +242,8 @@ def create_app(
             if home_assistant is not None:
                 await home_assistant.aclose()
             if store is not None:
-                store.close()
+                # Off the event loop: it waits for a write that is under way.
+                await asyncio.to_thread(store.close)
             if toolbox is not None:
                 await toolbox.aclose()
             if owned is not None:
@@ -351,7 +353,9 @@ def create_app(
 
     @app.delete("/v1/reminders/{reminder_id}", response_model=ReminderResponse)
     async def cancel_reminder(
-        reminder_id: int, request: Request
+        request: Request,
+        # What SQLite can hold as an id.
+        reminder_id: Annotated[int, PathParam(ge=1, le=2**63 - 1)],
     ) -> ReminderResponse | JSONResponse:
         store: ReminderStore = request.app.state.reminders
         cancelled = await asyncio.to_thread(store.finish, reminder_id, "cancelled", now=clock())

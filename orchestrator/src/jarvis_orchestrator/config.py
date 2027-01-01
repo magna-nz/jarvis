@@ -87,7 +87,7 @@ class Settings(BaseSettings):
     @field_validator("reminders_file")
     @classmethod
     def _file_is_named(cls, value: str) -> str:
-        if not value.strip() or "\x00" in value:
+        if not value.strip() or "\x00" in value or value.strip().startswith(":"):
             raise ValueError("must be the path of a file")
         return value
 

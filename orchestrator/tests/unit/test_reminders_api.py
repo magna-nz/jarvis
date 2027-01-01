@@ -58,6 +58,9 @@ def test_cancelling_what_is_not_waiting(http):
     again = http.delete("/v1/reminders/1")
     assert (again.status_code, again.json()["error"]) == (409, "not_pending")
     assert http.delete("/v1/reminders/not-a-number").status_code == 422
+    # More than the file can hold as an id.
+    assert http.delete("/v1/reminders/9223372036854775808").status_code == 422
+    assert http.delete("/v1/reminders/0").status_code == 422
 
 
 @pytest.mark.parametrize(
@@ -102,3 +105,10 @@ def test_a_reminders_file_that_cannot_be_used_stops_the_service_before_it_starts
     bad.write_text("not a database at all, " * 50)
     with pytest.raises(ReminderStoreError):
         create_app(Settings(_env_file=None, reminders_file=str(bad)), llm=FakeLLM())
+
+
+def test_a_reminders_file_that_would_keep_nothing_is_refused():
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, reminders_file=":memory:")

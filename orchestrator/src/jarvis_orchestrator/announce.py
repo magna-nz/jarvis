@@ -6,6 +6,7 @@ speak through, or speaking fails, it is shown as a notification in Home
 Assistant instead, so it is not lost.
 """
 
+import asyncio
 import logging
 import re
 
@@ -32,9 +33,14 @@ class HomeAssistantDelivery:
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self._token_file = token_file
-        # No redirects: the token must go to this address and nowhere else.
+        # No redirects, and no proxy taken from the environment: the token
+        # must go to this address and nowhere else.
         self._http = httpx.AsyncClient(
-            base_url=url, timeout=timeout_seconds, transport=transport, follow_redirects=False
+            base_url=url,
+            timeout=timeout_seconds,
+            transport=transport,
+            follow_redirects=False,
+            trust_env=False,
         )
 
     async def aclose(self) -> None:
@@ -44,6 +50,9 @@ class HomeAssistantDelivery:
         satellite = reminder.satellite_id
         if satellite and _SATELLITE.match(satellite):
             try:
+                # Home Assistant answers "done" to an announcement for a puck
+                # that is switched off or gone, having said nothing.
+                await self._check_it_is_there(satellite)
                 await self._call(
                     "assist_satellite/announce", {"entity_id": satellite, "message": words}
                 )
@@ -63,30 +72,43 @@ class HomeAssistantDelivery:
         )
         return "notified"
 
+    async def _check_it_is_there(self, satellite: str) -> None:
+        response = await self._request("GET", f"/api/states/{satellite}")
+        state = None
+        if response.status_code == 200:
+            try:
+                state = response.json().get("state")
+            except (ValueError, AttributeError):
+                state = None
+        if not isinstance(state, str) or state in ("unavailable", "unknown"):
+            raise DeliveryError("the puck is not there to speak through")
+
     async def _call(self, action: str, data: dict[str, str]) -> None:
-        # Read each time, so a token setup has replaced is picked up.
+        response = await self._request("POST", f"/api/services/{action}", json=data)
+        if not 200 <= response.status_code < 300:
+            raise DeliveryError(f"Home Assistant answered {response.status_code} to {action}")
+
+    async def _request(self, method: str, path: str, **body) -> httpx.Response:
+        # Read each time, so a token setup has replaced is picked up. Off the
+        # event loop: a slow disk must not hold up every other request.
         try:
-            token = _token_from(self._token_file)
+            token = await asyncio.to_thread(_token_from, self._token_file)
         except ToolConfigError:
             raise DeliveryError("the token in HA_TOKEN_FILE cannot be read") from None
         # Nothing below repeats what Home Assistant answered or the error
         # itself: either can carry the request, and the request has the token.
-        status = None
+        response = None
         problem = None
         try:
-            response = await self._http.post(
-                f"/api/services/{action}",
-                json=data,
-                headers={"Authorization": f"Bearer {token}"},
+            response = await self._http.request(
+                method, path, headers={"Authorization": f"Bearer {token}"}, **body
             )
-            status = response.status_code
         except httpx.TimeoutException:
             problem = "Home Assistant did not answer in time"
         except httpx.HTTPError:
             problem = "Home Assistant could not be reached"
-        if problem is not None:
-            raise DeliveryError(problem)
-        if status == 401:
+        if response is None:
+            raise DeliveryError(problem or "Home Assistant could not be reached")
+        if response.status_code == 401:
             raise DeliveryError("Home Assistant refused the token")
-        if not 200 <= status < 300:
-            raise DeliveryError(f"Home Assistant answered {status} to {action}")
+        return response

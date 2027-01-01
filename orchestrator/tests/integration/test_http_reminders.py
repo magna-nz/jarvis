@@ -1,6 +1,8 @@
 """Reminders through the whole service over real HTTP, with a stand-in
 Home Assistant: made, kept across a restart, and delivered."""
 
+import asyncio
+import sqlite3
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -24,14 +26,30 @@ class FakeHomeAssistant:
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict]] = []
         self.down = False
+        # Calls turned away while it was down.
+        self.refused = 0
+        # How long an announcement takes to be spoken.
+        self.speaking_seconds = 0.0
+        # Pucks that are switched on.
+        self.pucks = {"assist_satellite.kitchen"}
         self.app = FastAPI()
         self.app.post("/api/services/{domain}/{action}")(self._service)
+        self.app.get("/api/states/{entity_id}")(self._state)
+
+    async def _state(self, entity_id: str, request: Request):
+        if request.headers.get("authorization") != f"Bearer {TOKEN}":
+            return JSONResponse({"message": "unauthorized"}, status_code=401)
+        state = "idle" if entity_id in self.pucks else "unavailable"
+        return JSONResponse({"entity_id": entity_id, "state": state})
 
     async def _service(self, domain: str, action: str, request: Request):
         if request.headers.get("authorization") != f"Bearer {TOKEN}":
             return JSONResponse({"message": "unauthorized"}, status_code=401)
         if self.down:
+            self.refused += 1
             return JSONResponse({"message": "starting"}, status_code=503)
+        if action == "announce":
+            await asyncio.sleep(self.speaking_seconds)
         self.calls.append((f"{domain}.{action}", await request.json()))
         return JSONResponse([])
 
@@ -123,6 +141,12 @@ def test_a_reminder_made_before_a_restart_fires_after_it(settings, home_assistan
     fake, _ = home_assistant
     with running(settings) as http:
         made = remind(http, "ring Mum", 1.5, satellite_id="assist_satellite.kitchen")
+        # On disk by the time it was answered, not when the service stops.
+        db = sqlite3.connect(settings.reminders_file)
+        assert db.execute("SELECT id, text, state FROM reminders").fetchall() == [
+            (made["id"], "ring Mum", "pending")
+        ]
+        db.close()
     # The service is stopped, with the reminder still waiting.
     assert fake.calls == []
     with running(settings) as http:
@@ -181,9 +205,20 @@ def test_home_assistant_being_down_delays_a_reminder_and_does_not_lose_it(settin
         made = remind(http, "ring Mum", 0.2)
         time.sleep(0.8)
         assert fake.calls == []
+        # Tried, and tried again.
+        assert fake.refused >= 2
         assert [r["id"] for r in http.get("/v1/reminders").json()["reminders"]] == [made["id"]]
         fake.down = False
         assert len(fake.wait_for_calls(1)) == 1
+
+
+def test_a_puck_that_is_switched_off_gets_a_notification_instead(settings, home_assistant):
+    fake, _ = home_assistant
+    with running(settings) as http:
+        remind(http, "ring Mum", 0.2, satellite_id="assist_satellite.bedroom")
+        assert [action for action, _ in fake.wait_for_calls(1)] == [
+            "persistent_notification.create"
+        ]
 
 
 def test_with_no_home_assistant_a_reminder_fires_into_the_log(tmp_path, caplog):
@@ -195,7 +230,7 @@ def test_with_no_home_assistant_a_reminder_fires_into_the_log(tmp_path, caplog):
         reminders_file=str(tmp_path / "reminders.db"),
     )
     with (
-        caplog.at_level(logging.INFO, logger="jarvis_orchestrator.reminders"),
+        caplog.at_level(logging.WARNING, logger="jarvis_orchestrator.reminders"),
         running(settings) as http,
     ):
         made = remind(http, "ring Mum", 0.2, room="Kitchen")
@@ -205,9 +240,19 @@ def test_with_no_home_assistant_a_reminder_fires_into_the_log(tmp_path, caplog):
                 break
             time.sleep(0.02)
     assert [(r["id"], r["how"]) for r in delivered] == [(made["id"], "logged")]
-    assert '"text": "ring Mum"' in caplog.text
+    assert "with nothing to speak through: Reminder: ring Mum." in caplog.text
 
 
-def test_the_other_endpoints_are_unchanged_by_reminders(settings):
+def test_the_service_answers_while_a_reminder_is_being_spoken(settings, home_assistant):
+    fake, _ = home_assistant
+    fake.speaking_seconds = 1.5
     with running(settings) as http:
+        slow = remind(http, "ring Mum", 0.1, satellite_id="assist_satellite.kitchen")
+        time.sleep(0.5)
+        started = time.monotonic()
         assert http.get("/healthz").json()["status"] == "ok"
+        other = remind(http, "feed the cat", 60)
+        assert http.delete(f"/v1/reminders/{other['id']}").status_code == 200
+        assert time.monotonic() - started < 1
+        # Still being spoken: not yet recorded as delivered.
+        assert [r["id"] for r in http.get("/v1/reminders").json()["reminders"]] == [slow["id"]]

@@ -132,9 +132,10 @@ optional.
 
 **Where it is delivered.** With `HA_URL` and `HA_TOKEN_FILE` set, a reminder
 with a `satellite_id` is spoken on that puck through Home Assistant's
-`assist_satellite.announce`. With no puck, or if speaking fails, it appears as
-a notification in Home Assistant. With no `HA_URL`, it is written to the log
-and nothing else. The token `deploy/setup.sh` makes at `ha-token` works for
+`assist_satellite.announce`. With no puck, a puck that is switched off, or if
+speaking fails, it appears as a notification in Home Assistant. With no
+`HA_URL`, it is written to the log as a warning and nothing else, so it is
+lost with `LOG_LEVEL=error`. The token `deploy/setup.sh` makes at `ha-token` works for
 this.
 
 **Late and missed.** A reminder found up to an hour late, because the
@@ -144,12 +145,12 @@ delivery is retried every thirty seconds until then.
 
 **The log.** Each reminder that fires or is missed writes one line,
 `reminder {"id": 3, "state": "delivered", "how": "announced", "room":
-"Kitchen", "late_s": 0.4}`. The words are included only when the log is the
-delivery or the reminder was missed.
+"Kitchen", "late_s": 0.4}`. The words are not in it: they may have been
+spoken in a room. `?state=missed` lists what was missed, with its words.
 
 | Variable | Default | |
 |---|---|---|
-| `REMINDERS_FILE` | `reminders.db` | Made when it is not there |
+| `REMINDERS_FILE` | `reminders.db` | Made when it is not there. A database that is not reminders is refused |
 | `REMINDER_LATE_SECONDS` | `3600` | Later than this, a reminder is missed, not spoken |
 | `REMINDER_RETRY_SECONDS` | `30` | Before a failed delivery is tried again |
 | `MAX_REMINDERS` | `200` | Reminders that may be waiting at once |

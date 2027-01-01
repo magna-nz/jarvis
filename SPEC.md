@@ -221,7 +221,9 @@ This is the only path by which the server starts speaking on its own.
 
 The puck is the one the request came from. When a reminder has no puck (it
 was typed), or the announcement fails, it is shown as a notification in Home
-Assistant instead. The orchestrator reaches Home Assistant at `HA_URL` with
+Assistant instead. The orchestrator first asks Home Assistant for the puck's
+state, because an announcement for a puck that is switched off or gone is
+answered as done, having said nothing. The orchestrator reaches Home Assistant at `HA_URL` with
 the token in `HA_TOKEN_FILE`; with no `HA_URL`, a reminder that fires is only
 written to the log. Built and tested against a stand-in for Home Assistant;
 not yet heard on a puck.
@@ -274,8 +276,14 @@ restart. Stored on disk, fired through the announce path in 5.4.
   (`REMINDER_RETRY_SECONDS`) until that same hour is up, then it is missed.
 - It is delivered at least once. If the orchestrator stops between speaking a
   reminder and recording that it did, it is spoken again at the next start.
-- Each reminder that fires or is missed writes one `reminder {...}` log line.
-  The words are in it only when the log is the delivery or it was missed.
+- One failed delivery does not hold up the others, and a reminder cancelled
+  while another is being spoken is not said.
+- Each reminder that fires or is missed writes one `reminder {...}` log line,
+  without its words: they may have been spoken in a room. When the log is the
+  only delivery, the words are written as a warning before the reminder is
+  recorded as delivered.
+- Reminders due together are delivered one after another. After a long time
+  off with very many due, the last may pass the hour and be missed.
 - Understanding "at six" is the `reminders` tool server's job, not built yet.
 
 ### 6.4 Device control
