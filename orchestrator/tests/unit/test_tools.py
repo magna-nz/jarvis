@@ -335,7 +335,7 @@ async def test_a_missing_token_makes_the_server_unavailable_not_the_orchestrator
     await box.start(wait_seconds=5)
     try:
         assert box.status() == {"locked": "unavailable"}
-        assert "JARVIS_TEST_TOKEN is not set" in server.last_error
+        assert "is not set" in server.last_error
     finally:
         await box.aclose()
 

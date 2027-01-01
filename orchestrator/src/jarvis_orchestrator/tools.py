@@ -346,7 +346,8 @@ class ToolServer:
         # MCP library while it is shutting a child process down, and a server
         # that will not let go must not hold up the orchestrator's own exit.
         task.cancel()
-        _, still_closing = await asyncio.wait({task}, timeout=self._close_seconds)
+        # A little longer than the task gives its own connection to close.
+        _, still_closing = await asyncio.wait({task}, timeout=self._close_seconds + 1)
         if still_closing:
             log.warning(
                 "tool server %s did not close within %gs; leaving it",
@@ -355,40 +356,80 @@ class ToolServer:
             )
 
     async def _run(self) -> None:
-        # An MCP connection must be opened and closed by the same task, so
-        # this one task owns it for the life of the orchestrator.
-        while True:
-            try:
-                await self._hold_connection()
-                self.last_error = "the connection was lost"
-            except asyncio.CancelledError:
-                raise
-            except BaseException as error:  # noqa: BLE001 - includes exception groups
-                task = asyncio.current_task()
-                if task is not None and task.cancelling():
-                    raise
-                if not isinstance(error, Exception | BaseExceptionGroup):
-                    raise
-                self.last_error = _one_line(error)
-            finally:
+        try:
+            while True:
+                self.last_error = await self._one_connection()
                 self._connection = None
                 self._attempted.set()
-            log.warning(
-                "tool server %s is unavailable (%s); trying again in %gs",
-                self.name,
-                self.last_error,
-                self._retry_seconds,
-            )
-            await asyncio.sleep(self._retry_seconds)
+                log.warning(
+                    "tool server %s is unavailable (%s); trying again in %gs",
+                    self.name,
+                    self.last_error,
+                    self._retry_seconds,
+                )
+                await asyncio.sleep(self._retry_seconds)
+        finally:
+            self._connection = None
+            self._attempted.set()
 
-    async def _hold_connection(self) -> None:
+    async def _one_connection(self) -> str:
+        """Holds one connection until it ends. Returns why it ended.
+
+        An MCP connection must be opened and closed by the same task, and that
+        task must be cancelled at most once: a second cancel lands while the
+        library is stopping a child process and leaves the process running.
+        So the connection lives in a task of its own, and everything that
+        wants it gone (the connect timeout, shutdown) goes through here, where
+        the one cancel is counted.
+        """
+        ready = asyncio.Event()
+        holder = asyncio.create_task(
+            self._hold_connection(ready), name=f"tool-connection-{self.name}"
+        )
+        told_to_stop = False
+        try:
+            waiting = asyncio.ensure_future(ready.wait())
+            try:
+                await asyncio.wait(
+                    {holder, waiting},
+                    timeout=self._connect_timeout,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+            finally:
+                waiting.cancel()
+            if not holder.done() and not ready.is_set():
+                told_to_stop = True
+                holder.cancel()
+                await asyncio.wait({holder})
+                return f"it did not connect within {self._connect_timeout:g} seconds"
+            await asyncio.wait({holder})
+        except asyncio.CancelledError:
+            # Shutting down. Waiting does not pass a cancel on, so the holder
+            # gets one only if it has not had one already.
+            if not holder.done():
+                if not told_to_stop:
+                    holder.cancel()
+                await asyncio.wait({holder}, timeout=self._close_seconds)
+            if holder.done() and not holder.cancelled():
+                holder.exception()  # seen, so it is not reported as lost
+            raise
+        if holder.cancelled():
+            return "the connection was closed"
+        error = holder.exception()
+        if error is None:
+            return "the connection was lost"
+        if not isinstance(error, Exception | BaseExceptionGroup):
+            raise error
+        return _one_line(error)
+
+    async def _hold_connection(self, ready: asyncio.Event) -> None:
         self._broken.clear()
         async with AsyncExitStack() as stack:
-            async with asyncio.timeout(self._connect_timeout):
-                client = await stack.enter_async_context(await self._open(stack))
-                tools = await self._list_tools(client)
+            client = await stack.enter_async_context(await self._open(stack))
+            tools = await self._list_tools(client)
             self._connection = _Connection(client, tools)
             self.last_error = None
+            ready.set()
             self._attempted.set()
             log.info("tool server %s connected: %d tools", self.name, len(tools))
             connection = self._connection
@@ -454,7 +495,9 @@ class ToolServer:
         if config.token_env:
             token = os.environ.get(config.token_env, "").strip()
             if not token:
-                raise ToolConfigError(f"the environment variable {config.token_env} is not set")
+                # The name is not repeated: someone may have put the token
+                # itself there.
+                raise ToolConfigError("the environment variable named by 'token_env' is not set")
             headers["Authorization"] = f"Bearer {token}"
         # This HTTP client is ours, so it is ours to close: the stack does
         # that when the connection ends.

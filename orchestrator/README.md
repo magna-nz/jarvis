@@ -117,8 +117,9 @@ Secrets:
 - A token is read from the environment variable `token_env` names. That
   variable must be exported where the orchestrator runs; it is **not** read
   from `orchestrator/.env`.
-- A `url` may not carry a user name, password or query string, so a token
-  cannot end up in a log line.
+- A `url` may not carry a user name, password or query string. Keep tokens
+  out of the path too: requests to a tool server are logged with their
+  address.
 - A server started with `command` does not inherit the orchestrator's
   environment, which holds the LLM key and other servers' tokens. It gets
   `PATH`, `HOME` and a few like them, plus whatever its own `env` lists.
@@ -178,7 +179,7 @@ Then ask it to "turn on the lamp" with a `room`, or "what is today's password".
 
 ```bash
 uv run pytest                  # unit and integration tests; nothing else needed
-uv run pytest tests/unit       # unit tests only, about two seconds
+uv run pytest tests/unit       # unit tests only, a few seconds
 uv run pytest -m live          # against the real LLM; needs Ollama running
 uv run ruff check . && uv run ruff format --check .
 ```
@@ -189,9 +190,12 @@ uv run ruff check . && uv run ruff format --check .
 | `tests/integration/test_http_fake_llm.py` | The real service under uvicorn, over real HTTP, talking to a second server that stands in for the LLM: follow-ups, expiry, errors, timeouts, concurrent requests | Nothing |
 | `tests/integration/test_live_llm.py` | The real service against the real LLM: a right answer, a follow-up that remembers, replies with no lists or markup, speed | The LLM in the settings, reachable; skipped with the reason if not |
 
-Tool calling has the same three groups: `tests/unit/test_tools.py` and
-`test_turn_tools.py`; `tests/integration/test_http_tools.py`, which connects
-the real service to a real MCP tool server over both stdio and HTTP; and
+Tool calling has the same three groups: `tests/unit/test_tools.py`,
+`test_turn_tools.py` and `test_tools_hardening.py`;
+`tests/integration/test_http_tools.py`, which connects the real service to a
+real MCP tool server over both stdio and HTTP, and
+`test_tool_server_lifecycle.py`, which starts and stops real tool server
+processes at awkward moments and checks none is left running; and
 `tests/integration/test_live_tools.py`, where the real model has to use that
 tool server to answer.
 

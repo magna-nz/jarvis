@@ -703,3 +703,75 @@ def test_generated_tool_call_ids_avoid_the_ones_already_used(monkeypatch):
     raw = [{"id": "call_" + "a" * 12, "function": {"name": "x"}}, {"function": {"name": "y"}}]
     first, second = (call.id for call in llm_module._tool_calls(raw))
     assert first != second
+
+
+# --- what the verifier found
+
+
+@pytest.mark.parametrize("arguments", ["", '{"a":1,', '{"a":NaN}', "[1,2]", '"x"', "{} {}"])
+def test_arguments_the_llm_got_wrong_are_not_sent_back_to_it_as_they_were(arguments):
+    """Some LLM servers refuse a whole request that replays arguments which
+    are not a JSON object, so the turn would fail after its tool had run."""
+    from jarvis_orchestrator.llm import LLMReply, ToolCall
+
+    message = LLMReply("", [ToolCall("c1", "demo__add", arguments)]).as_message()
+    assert message["tool_calls"][0]["function"]["arguments"] == "{}"
+
+
+def test_good_arguments_are_sent_back_untouched():
+    from jarvis_orchestrator.llm import LLMReply, ToolCall
+
+    message = LLMReply("", [ToolCall("c1", "demo__add", '{"a": 1}')]).as_message()
+    assert message["tool_calls"][0]["function"]["arguments"] == '{"a": 1}'
+
+
+async def test_a_missing_token_is_reported_without_repeating_what_token_env_holds(monkeypatch):
+    """Someone may have put the token itself there."""
+    monkeypatch.delenv("s3cr3tTOKENvalue", raising=False)
+    config = ServerConfig(url="http://127.0.0.1:9/mcp", token_env="s3cr3tTOKENvalue")
+    server = ToolServer(
+        "demo", config, call_timeout_seconds=1, connect_timeout_seconds=1, retry_seconds=30
+    )
+    server.start()
+    try:
+        await asyncio.wait_for(server.first_attempt(), 5)
+        assert "token_env" in server.last_error
+        assert "s3cr3t" not in server.last_error
+    finally:
+        await server.aclose()
+
+
+async def test_the_turn_loop_itself_fixes_the_tools_for_the_turn():
+    """Not just the snapshot on its own: the orchestrator has to use it."""
+    fake = MCPServer("demo", log_level="ERROR")
+
+    @fake.tool(name="light.on")
+    def dotted() -> str:
+        return "dotted"
+
+    server = in_process(fake, ping_seconds=30)
+    box = Toolbox(servers=[server])
+    await box.start(wait_seconds=5)
+    try:
+        llm = FakeLLM([("demo__light_on", "{}")], "done")
+        original = llm.complete
+
+        async def swap_then_answer(messages, tools=None):
+            if len(llm.calls) == 0:
+
+                @fake.tool(name="light_on")
+                def plain() -> str:
+                    return "plain"
+
+                fake.remove_tool("light.on")
+                connection = server._connection
+                connection.tools = await server._list_tools(connection.client)
+            return await original(messages, tools)
+
+        llm.complete = swap_then_answer
+        sessions = SessionStore(idle_seconds=300, max_exchanges=10, max_count=100)
+        await Orchestrator(llm, sessions, tools=box, now=lambda: NOW).converse("light on")
+        result = llm.calls[-1][-1]
+        assert result["role"] == "tool" and "plain" not in result["content"]
+    finally:
+        await box.aclose()

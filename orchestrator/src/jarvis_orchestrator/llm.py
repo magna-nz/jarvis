@@ -55,11 +55,30 @@ class LLMReply:
                 {
                     "id": call.id,
                     "type": "function",
-                    "function": {"name": call.name, "arguments": call.arguments},
+                    "function": {"name": call.name, "arguments": _replayable(call.arguments)},
                 }
                 for call in self.tool_calls
             ]
         return message
+
+
+def _replayable(arguments: str) -> str:
+    """Arguments as they can be sent back to the LLM.
+
+    Some servers refuse a whole request whose history holds arguments that are
+    not a JSON object. The tool result already says what was wrong with them,
+    so what the LLM sent is replaced with an empty object.
+    """
+    try:
+        parsed = json.loads(arguments, parse_constant=_refuse)
+        json.dumps(parsed, allow_nan=False, ensure_ascii=False).encode("utf-8")
+    except (ValueError, RecursionError):
+        return "{}"
+    return arguments if isinstance(parsed, dict) else "{}"
+
+
+def _refuse(constant: str) -> Any:
+    raise ValueError(constant)
 
 
 class LLM(Protocol):
