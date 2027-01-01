@@ -36,17 +36,48 @@ def test_the_devices_are_read_from_home_assistants_answer():
 @pytest.mark.parametrize(
     "answer",
     ["", "nothing here", "{}", "[1, 2]", '{"result": 5}', '{"result": "no devices"}',
-     "- \n  :\n", "[" * 5000, '{"result": "- names: ' + "x" * 500 + '"}',
-     '{"result": "- names: Desk \\ud800"}'],
+     "- \n  :\n", "[" * 5000],
 )  # fmt: skip
 def test_an_answer_that_is_not_a_list_of_devices_gives_none(answer):
     assert parse_live_context(answer) == []
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        # A name too long to use, or half a character: that device cannot be
+        # counted, so the others cannot be told to be the only ones.
+        "- names: Desk Lamp\n- names: Desk " + "x" * 96,
+        '{"result": "- names: Desk \\ud800"}',
+        "- names: Lamp\n  areas: " + "x" * 101,
+        None,
+        5,
+    ],
+)
+def test_an_answer_with_a_device_that_cannot_be_counted_is_not_used(answer):
+    assert parse_live_context(answer) is None
+
+
+def test_a_long_value_wrapped_onto_the_next_line_is_read_whole():
+    answer = (
+        "- names: Lamp, Standard Lamp, The Tall One, Desk\n    Lamp\n  domain: light\n"
+        "  areas: Study, Office, Back\n    Room\n  attributes:\n    names: nobody\n"
+    )
+    assert parse_live_context(answer) == [
+        Device(
+            ("Lamp", "Standard Lamp", "The Tall One", "Desk Lamp"),
+            ("Study", "Office", "Back Room"),
+            "light",
+        )
+    ]
 
 
 def test_a_list_too_long_to_be_whole_is_not_used():
     one = "- names: Light {}\n  domain: light\n"
     assert len(parse_live_context("".join(one.format(n) for n in range(2000)))) == 2000
     assert parse_live_context("".join(one.format(n) for n in range(2001))) is None
+    # Counted before any is left out for having no name.
+    assert parse_live_context("".join(one.format(n) for n in range(2000)) + "- x: y\n") is None
     assert parse_live_context("x" * 400_001) is None
 
 
@@ -73,6 +104,8 @@ HOUSE = [
     device("Galley Lamp", "Cellar"),
     device("Front Room Spot", "Cellar"),
     device("Bulb", "Front  Room"),
+    # One device with two names that both fit.
+    device("Shed Lamp, Shed Light", "Garden"),
 ]
 
 
@@ -89,6 +122,7 @@ HOUSE = [
         ({"area": "Desk", "domain": ["fan"]}, {"name": "Desk Fan", "domain": ["fan"]}),
         ({"area": "Desk"}, None),
         ({"area": "Hall"}, None),
+        ({"area": "Shed"}, {"name": "Shed Lamp"}),
         # A real area is what was meant, whatever is also called that, and
         # by any of its names, however it is spaced.
         ({"area": "Kitchen", "domain": ["light"]}, None),
@@ -107,6 +141,9 @@ HOUSE = [
         ({"area": "Ceiling", "domain": 1}, None),
         ({"area": "Ceiling", "domain": [{}]}, None),
         ({"area": "Ceiling", "domain": {"a": 1}}, None),
+        ({"area": "Ceiling", "domain": False}, None),
+        ({"area": "Ceiling", "domain": {}}, None),
+        ({"area": "Ceiling", "domain": 0}, None),
         ({"area": ""}, None),
         ({"area": "   "}, None),
         ({"area": 5}, None),
@@ -118,6 +155,11 @@ def test_a_device_name_taken_for_an_area_is_put_right(arguments, expected):
     before = dict(arguments)
     assert named_not_in(HOUSE, arguments) == (arguments if expected is None else expected)
     assert arguments == before
+
+
+@pytest.mark.parametrize("arguments", [None, [], "area", 5])
+def test_what_is_not_a_set_of_arguments_is_left_alone(arguments):
+    assert named_not_in(HOUSE, arguments) is arguments
 
 
 def test_with_no_list_nothing_is_changed():

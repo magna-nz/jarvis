@@ -336,3 +336,20 @@ async def test_one_servers_names_are_not_used_on_another(named_home):
     box.devices = lambda: {"another-server": known}
     result = await box.call(OFF, '{"area": "Ceiling", "domain": ["light"]}', room=None)
     assert not result.ok and "area does not exist" in result and off() == set()
+
+
+async def test_a_list_is_not_used_once_its_server_stops_offering_the_tool(named_home):
+    """Before the next read notices: the list belongs to what is offered now."""
+    box, devices, off, _ = named_home
+    server = box.servers[0]
+    kept = server._connection.tools
+    server._connection.tools = {
+        name: tool for name, tool in kept.items() if "GetLiveContext" not in name
+    }
+    try:
+        assert box.snapshot().devices == {}
+        result = await box.call(OFF, '{"area": "Ceiling", "domain": ["light"]}', room=None)
+        assert not result.ok and off() == set()
+    finally:
+        server._connection.tools = kept
+    assert box.snapshot().devices.keys() == {"home-assistant"}

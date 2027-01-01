@@ -34,7 +34,7 @@ from mcp.client.streamable_http import create_mcp_http_client, streamable_http_c
 from mcp.shared.exceptions import RequestTimeoutError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from .devices import Device, named_not_in
+from .devices import LIVE_CONTEXT, Device, named_not_in
 
 log = logging.getLogger(__name__)
 
@@ -912,9 +912,15 @@ class Toolbox:
     def snapshot(self) -> "TurnTools":
         """The tools as they are now, fixed for the length of one turn."""
         tools = {tool.name: (server, tool) for server in self.servers for tool in server.tools()}
-        return TurnTools(
-            tools=tools, max_result_chars=self.max_result_chars, devices=dict(self.devices())
-        )
+        # A server's list of devices counts only while it still offers the
+        # tool the list was read from.
+        listing = {
+            server.name
+            for server, tool in tools.values()
+            if tool.remote_name.split("__")[-1] == LIVE_CONTEXT
+        }
+        devices = {name: known for name, known in self.devices().items() if name in listing}
+        return TurnTools(tools=tools, max_result_chars=self.max_result_chars, devices=devices)
 
     def specs(self) -> list[dict[str, Any]]:
         return self.snapshot().specs()

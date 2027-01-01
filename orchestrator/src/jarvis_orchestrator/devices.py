@@ -58,7 +58,7 @@ def parse_live_context(text: str) -> list[Device] | None:
 
     Two devices may have the same name; both are kept.
     """
-    if len(text) > _MAX_CHARS:
+    if not isinstance(text, str) or len(text) > _MAX_CHARS:
         return None
     try:
         loaded = json.loads(text)
@@ -66,27 +66,45 @@ def parse_live_context(text: str) -> list[Device] | None:
         loaded = None
     if isinstance(loaded, dict) and isinstance(loaded.get("result"), str):
         text = loaded["result"]
-    devices: list[Device] = []
-    current: dict[str, tuple[str, ...]] | None = None
-
-    def keep(found: dict[str, tuple[str, ...]] | None) -> None:
-        if found and found.get("names"):
-            domain = (found.get("domain") or ("",))[0]
-            devices.append(Device(found["names"], found.get("areas", ()), domain))
-
+    # Each device as the text after each of its keys, before it is split.
+    found: list[dict[str, str]] = []
+    key = None
     for line in text.splitlines():
         if line.startswith("- "):
-            keep(current)
-            current, line = {}, "  " + line[2:]
-        if current is None or not line.startswith("  ") or line.startswith("   "):
-            # Before the first device, or a line under one of its attributes.
+            found.append({})
+            line = "  " + line[2:]
+        if not found or not line.startswith("  "):
             continue
-        key, colon, value = line.strip().partition(":")
-        if colon and key in ("names", "areas", "domain") and key not in current:
-            parts = (part.strip() for part in _unquoted(value).split(","))
-            current[key] = tuple(part for part in parts if _usable(part))
-    keep(current)
-    return devices if len(devices) <= MAX_DEVICES else None
+        if line.startswith("   "):
+            # Under an attribute, or the rest of a long value that was wrapped.
+            if key is not None:
+                found[-1][key] += " " + line.strip()
+            continue
+        name, colon, value = line.strip().partition(":")
+        key = name if colon and name in _KEYS and name not in found[-1] else None
+        if key is not None:
+            found[-1][key] = value
+    devices = []
+    for about in found:
+        names = _several(about.get("names", ""))
+        areas = _several(about.get("areas", ""))
+        if names is None or areas is None:
+            # A name that cannot be used is a device that cannot be counted:
+            # the rest might then look like the only one of its name.
+            return None
+        if names:
+            devices.append(Device(names, areas, _unquoted(about.get("domain", ""))))
+    return devices if len(found) <= MAX_DEVICES else None
+
+
+_KEYS = ("names", "areas", "domain")
+
+
+def _several(value: str) -> tuple[str, ...] | None:
+    """Names separated by commas, or None if one of them cannot be used."""
+    parts = [part.strip() for part in _unquoted(value).split(",")]
+    parts = [part for part in parts if part]
+    return tuple(parts) if all(_usable(part) for part in parts) else None
 
 
 def _usable(text: str) -> bool:
@@ -115,24 +133,31 @@ def named_not_in(devices: Sequence[Device], arguments: dict[str, Any]) -> dict[s
     that starts with it. The call then names that device. Anything else is
     returned as it came.
     """
+    if not devices or not isinstance(arguments, dict):
+        return arguments
     area = arguments.get("area")
-    if not devices or not isinstance(area, str) or arguments.get("name") not in (None, ""):
+    if not isinstance(area, str) or arguments.get("name") not in (None, ""):
         return arguments
     said = _folded(area)
     given = arguments.get("domain")
-    domains = [given] if isinstance(given, str) else (given or [])
+    domains = [] if given is None else [given] if isinstance(given, str) else given
     if not said or not isinstance(domains, list) or not all(isinstance(d, str) for d in domains):
         return arguments
     if any(said == _folded(known) for device in devices for known in device.areas):
         return arguments
     found = [
-        (device, name)
+        (device, fits[0])
         for device in devices
-        for name in device.names
-        if (_folded(name) == said or _folded(name).startswith(said + " "))
-        and (not domains or device.domain in domains)
+        if (not domains or device.domain in domains)
+        and (
+            fits := [
+                name
+                for name in device.names
+                if _folded(name) == said or _folded(name).startswith(said + " ")
+            ]
+        )
     ]
-    # One device, by one of its names.
+    # One device, by the first of its names that fits.
     if len(found) != 1:
         return arguments
     named = {key: value for key, value in arguments.items() if key != "area"}
