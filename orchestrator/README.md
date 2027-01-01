@@ -194,8 +194,9 @@ The orchestrator is an MCP client. Each tool server it should use is listed in
 
 ```toml
 [servers.home-assistant]          # reached over HTTP
-url = "http://localhost:8123/api/mcp"
-token_env = "HA_TOKEN"            # the name of a variable, never the token
+url = "http://localhost:8123/api/mcp/assist"
+token_file = "/path/to/orchestrator/ha-token"   # a file holding the token
+only = ["intent__HassTurnOn", "intent__HassTurnOff"]   # offer just these
 
 [servers.reminders]               # started as a local process
 command = "jarvis-tool-reminders"
@@ -204,11 +205,51 @@ command = "jarvis-tool-reminders"
 Everything here is on your own machines: HTTP is only how two local programs
 talk.
 
+### Home Assistant's tools
+
+Home Assistant has its own MCP server, and that is how Jarvis switches
+devices. [`deploy/setup.sh`](../deploy/README.md#the-orchestrator) connects
+it: it adds the server in Home Assistant, makes a token for the orchestrator
+in `orchestrator/ha-token` (readable only by you, ignored by git), and, if
+there is no `tools.toml` yet, writes one with the section above. Restart the
+orchestrator afterwards; `GET /healthz` then shows `home-assistant` as
+`connected`.
+
+```bash
+uv run jarvis ask "turn off the kitchen lights"
+uv run jarvis ask --room Bedroom "turn off the light"
+```
+
+- **Which devices.** The address ends in `/api/mcp/assist`, which offers only
+  the devices exposed to Assist in Home Assistant, and nothing that
+  administers it.
+- **Which tools.** `only` lists the tools offered to the LLM, by Home
+  Assistant's names. Home Assistant has about thirty; offering them all adds
+  roughly 3,000 tokens to every request, which took a request from about one
+  second to about eight on the Mac, and a small model picks worse from a long
+  list. The file starts with four: on, off, set a light, and read the state.
+- **The room.** Home Assistant's tools take a device's `name`, an `area` and
+  a `domain`, not a `room`, so the orchestrator cannot fill the room in for
+  them. The prompt tells the LLM to: "the light" from the bedroom is sent as
+  area Bedroom, domain light. For that to work the room a request comes from
+  must be the name of an area in Home Assistant, and the device must be in
+  that area.
+- **What it cannot do yet.** Nothing tells the LLM what your devices are
+  called. A request that names a room and a kind of thing works; a device
+  whose name sounds like a room ("the ceiling lights") is looked for as a
+  room and not found
+  ([#83](https://github.com/magna-nz/jarvis/issues/83)).
+- Typed into Home Assistant's Assist box, "turn off the kitchen lights" is
+  handled by Home Assistant itself and never reaches the orchestrator. That
+  is the local-first setting, and it is the faster path.
+
 Secrets:
 
-- A token is read from the environment variable `token_env` names. That
-  variable must be exported where the orchestrator runs; it is **not** read
-  from `orchestrator/.env`.
+- A token is read at each connection from the file `token_file` names, which
+  holds the token and nothing else, or from the environment variable
+  `token_env` names. That variable must be exported where the orchestrator
+  runs; it is **not** read from `orchestrator/.env`. The token never goes in
+  `tools.toml`.
 - A `url` may not carry a user name, password or query string. Keep tokens
   out of the path too: requests to a tool server are logged with their
   address.
@@ -219,7 +260,13 @@ Secrets:
 How it behaves:
 
 - **At start** it connects to every server and reads its tool list. Each tool
-  is offered to the LLM as `<server>__<tool>`.
+  is offered to the LLM as `<server>__<tool>`, in letters, digits and single
+  underscores: `home-assistant`'s `intent__HassTurnOff` is offered as
+  `home_assistant__intent_HassTurnOff`. Anything else in a name can lose the
+  call: with qwen3:8b on Ollama a hyphen in the name lost every call, and a
+  second pair of underscores five in six, with no error. A server's `only`
+  list limits which of its tools are offered; a name there that the server
+  does not have is warned about once.
 - **The room.** If a tool takes a `room` argument, the LLM is not shown it.
   The orchestrator fills it in from the request, and anything the LLM puts
   there is thrown away.

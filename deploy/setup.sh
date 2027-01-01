@@ -77,6 +77,17 @@ env_get() {
   printf '%s' "$value"
 }
 
+# token_works <file> <Home Assistant's address>: whether the token in the file
+# is one Home Assistant accepts. The token reaches curl on its standard input,
+# through the shell's own printf, so it is on no command line.
+token_works() {
+  [ -s "$1" ] || return 1
+  local code
+  code=$(printf 'header = "Authorization: Bearer %s"\n' "$(tr -d '\r\n"\\' <"$1")" \
+    | curl -s --noproxy '*' -o /dev/null -m "$CHECK_SECONDS" -w '%{http_code}' --config - "$2/api/" || true)
+  [ "$code" = 200 ]
+}
+
 # Runs a command, logging it and each line it prints.
 run() {
   log "\$ $*"
@@ -409,10 +420,31 @@ main() {
   # The password goes to the script on its standard input. It is never put on
   # a command line or into another process's environment, so it does not show
   # in the process list or the log.
-  local ha_tz whisper_language piper_voice
+  local ha_tz whisper_language piper_voice configured=yes
   ha_tz=$(env_get TZ)
   whisper_language=$(env_get WHISPER_LANGUAGE)
   piper_voice=$(env_get PIPER_VOICE)
+  # The orchestrator switches devices through Home Assistant's own tool
+  # server, and needs a token for it. The token is kept in a file beside the
+  # orchestrator, readable only by you and ignored by git. It is made once:
+  # a run that finds a token there which still works leaves it alone.
+  local token_file tools_file token_dir token_in_container="" use_orchestrator
+  use_orchestrator=$(printf '%s' "${USE_ORCHESTRATOR:-auto}" | tr '[:upper:]' '[:lower:]')
+  token_file=${HA_TOKEN_FILE:-../orchestrator/ha-token}
+  tools_file=${TOOLS_FILE:-../orchestrator/tools.toml}
+  token_dir=$(cd "$(dirname "$token_file")" 2>/dev/null && pwd -P || true)
+  if [ "$use_orchestrator" = no ]; then
+    log "USE_ORCHESTRATOR=no: no token is made for the orchestrator"
+  elif [ -z "$token_dir" ]; then
+    log "There is no directory for $token_file, so no token is made for the orchestrator."
+  elif token_works "$token_file" "http://$host:$ha_port"; then
+    log "the orchestrator's token in $token_file still works; it is kept"
+  else
+    log "the orchestrator has no working token for Home Assistant; one will be made"
+    token_in_container="/tmp/jarvis-orchestrator-token.$$"
+    docker compose exec -T homeassistant rm -f "$token_in_container" >/dev/null 2>&1 || true
+  fi
+
   log "\$ docker compose cp configure-ha.py homeassistant:/tmp/configure-ha.py"
   docker compose cp configure-ha.py homeassistant:/tmp/configure-ha.py >/dev/null 2>&1 \
     || fail "Could not copy configure-ha.py into the homeassistant container."
@@ -429,8 +461,64 @@ main() {
     -e "ORCHESTRATOR_PORT=$orchestrator_port" \
     -e "USE_ORCHESTRATOR=${USE_ORCHESTRATOR:-auto}" \
     -e "TEST_ROOM=${TEST_ROOM:-}" \
+    -e "TEST_LIGHT_AREAS=${TEST_LIGHT_AREAS:-}" \
+    -e "TOOLS_TOKEN_FILE=$token_in_container" \
     homeassistant python3 /tmp/configure-ha.py \
+    || configured=no
+
+  # The new token is collected whether or not the rest finished, since Home
+  # Assistant already holds it, and its copy in the container is removed.
+  if [ -n "$token_in_container" ]; then
+    if (umask 077 && docker compose exec -T homeassistant cat "$token_in_container" >"$token_file.new" 2>/dev/null) \
+        && [ -s "$token_file.new" ]; then
+      mv -f "$token_file.new" "$token_file"
+      log "the orchestrator's new token is in $token_file, readable only by you"
+    else
+      rm -f "$token_file.new"
+      [ "$configured" = no ] || problems+=("The token made for the orchestrator could not be collected from the container. Run this again.")
+    fi
+    docker compose exec -T homeassistant rm -f "$token_in_container" >/dev/null 2>&1 || true
+  fi
+  [ "$configured" = yes ] \
     || fail "Configuring Home Assistant did not finish. The lines above say where it stopped. It is safe to run this again."
+  [ "${#problems[@]}" -eq 0 ] || fail "${problems[0]}"
+
+  # The orchestrator's list of tool servers. Made if there is none; one that
+  # exists is the user's and is never changed.
+  if [ "$use_orchestrator" != no ] && [ -n "$token_dir" ]; then
+    local tools_url="http://$host:$ha_port/api/mcp/assist"
+    if [ ! -e "$tools_file" ]; then
+      cat >"$tools_file" <<TOML
+# Written by deploy/setup.sh, which never changes this file once it exists.
+# It is yours to edit: see tools.toml.example for what can go here.
+
+# Home Assistant's own tool server, limited to the devices exposed to Assist.
+[servers.home-assistant]
+url = "$tools_url"
+# The token setup.sh made for the orchestrator. Ignored by git.
+token_file = "$token_dir/$(basename "$token_file")"
+# The tools offered to the LLM, by Home Assistant's names for them. A short
+# list keeps a small model quick and accurate; add to it as you need more.
+# Leave the line out to offer everything Home Assistant has.
+only = [
+    "intent__HassTurnOn",
+    "intent__HassTurnOff",
+    "light__HassLightSet",
+    "homeassistant__GetLiveContext",
+]
+TOML
+      log "wrote $tools_file, which connects the orchestrator to Home Assistant's tools"
+      log "Restart the orchestrator to pick it up."
+    elif grep -q '^\[servers\.home-assistant\]' "$tools_file"; then
+      log "$tools_file already has a home-assistant server; it is left as it is"
+    else
+      log "$tools_file exists and has no home-assistant server. It is left as it is."
+      log "To connect Home Assistant's tools, add to it:"
+      log "    [servers.home-assistant]"
+      log "    url = \"$tools_url\""
+      log "    token_file = \"$token_dir/$(basename "$token_file")\""
+    fi
+  fi
 
   say "Result"
   log "Everything is set up. Open http://$host:$ha_port, log in, click the"

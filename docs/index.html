@@ -45,7 +45,7 @@
 <h2>Introduction <a class="anchor" href="#introduction" aria-label="Link to this section">#</a></h2>
 <p class="lede">Talk to a puck in any room; a local LLM on your own PC answers, and can act.</p>
 
-<div class="note"><p><strong>Early build.</strong> The platform is running: Home Assistant, Whisper, Piper and a local LLM, set up by one command, answer a typed question. The orchestrator is built: it answers questions through the LLM and can call tools on any tool server it is given. Home Assistant's own tools are not connected to it yet, and the link from Home Assistant to the orchestrator and the room hardware are designed but not built; see the <a href="#roadmap">roadmap</a>. The <a href="https://github.com/magna-nz/jarvis/blob/main/SPEC.md">spec</a> has the detail.</p></div>
+<div class="note"><p><strong>Early build.</strong> The platform is running: Home Assistant, Whisper, Piper and a local LLM, set up by one command, answer a typed question. The orchestrator is built: it answers questions through the LLM and calls tools, and Home Assistant's own tools are connected to it, so a typed request switches a light. The Jarvis agent carries questions typed into Home Assistant to it. The room hardware, reminders and music are designed but not built; see the <a href="#roadmap">roadmap</a>. The <a href="https://github.com/magna-nz/jarvis/blob/main/SPEC.md">spec</a> has the detail.</p></div>
 
 <p>Jarvis is a voice assistant that runs entirely on your home network. A small microphone puck sits in each room. When it hears the wake word it streams what you say to an always-on PC, which transcribes it, hands the text to a local LLM that can call tools, and speaks the reply back in the room you asked from.</p>
 
@@ -271,10 +271,10 @@ cd ../deploy && ./setup.sh</code></pre></div>
 
 <p>Each thing Jarvis can do beyond talking is a <strong>tool</strong>, and tools are grouped into small servers that speak MCP, a standard protocol for offering tools to an LLM. When the orchestrator starts it connects to every server in its configuration and asks what tools each one has. Those descriptions are what the LLM sees.</p>
 
-<p>This part is built. The orchestrator reaches a tool server either by starting it as a local process or by calling it over HTTP on your own network; nothing here leaves the house. None of the three servers below is connected yet: the first is the next step, the other two come with music and reminders.</p>
+<p>This part is built. The orchestrator reaches a tool server either by starting it as a local process or by calling it over HTTP on your own network; nothing here leaves the house. Of the three servers below the first is connected; the other two come with music and reminders.</p>
 
 <div class="table-wrap"><table><thead><tr><th>Server</th><th>What it offers</th><th>Where it comes from</th></tr></thead><tbody>
-<tr><td><code>home-assistant</code></td><td>Switch, dim, read the state of devices.</td><td>Home Assistant's MCP Server integration.</td></tr>
+<tr><td><code>home-assistant</code></td><td>Switch, dim, read the state of devices.</td><td>Home Assistant's MCP Server integration. Connected.</td></tr>
 <tr><td><code>music</code></td><td>Play, pause, skip, volume, per room.</td><td>This project; calls Music Assistant.</td></tr>
 <tr><td><code>reminders</code></td><td>Create, list and cancel reminders.</td><td>This project; uses the orchestrator's scheduler.</td></tr>
 </tbody></table></div>
@@ -288,19 +288,30 @@ cd ../deploy && ./setup.sh</code></pre></div>
 <li>A failing tool says why, so Jarvis can tell you.</li>
 </ul>
 
+<h3>Home Assistant's tools</h3>
+<p>Home Assistant ships its own tool server, and Jarvis uses it as it is. The setup script adds it, makes the orchestrator a token for it, and writes the orchestrator's configuration. The orchestrator connects to the part that offers only the devices you have exposed to Assist, and nothing that administers Home Assistant.</p>
+<p>These tools are not ours to shape, and three things follow. They find a device by its name, an area and a kind, not by a <code>room</code>, so the orchestrator cannot fill the room in: the prompt tells the LLM to pass the room the request came from as the area, and live tests against the real model check that "turn off the light" from the kitchen switches the kitchen's light and leaves the bedroom's alone. Home Assistant offers about thirty tools, and offering all of them made every request several seconds slower, so the orchestrator offers a short list chosen in its configuration. And tool names are rewritten into letters, digits and single underscores before the LLM sees them, because the model silently lost calls to tools with hyphens or a second pair of underscores in their names.</p>
+<p>One thing does not work yet: nothing tells the LLM what your devices are called, so a device whose name sounds like a room is looked for as a room.</p>
+
 <h3>When a tool server is down</h3>
 <p>It costs its own tools and nothing else. The orchestrator starts without it, tries it again every thirty seconds, and offers its tools once it answers. One that dies while running is reconnected the same way. A tool that fails, or takes more than ten seconds, becomes an error message that goes back to the LLM, which says what went wrong.</p>
 
 <h3>Trust and secrets</h3>
-<p>A tool server's token is named by an environment variable and never written in the file or in an address. A tool server started as a process does not inherit the orchestrator's environment, so one server cannot read another's token. What a tool returns is passed to the LLM, which is told not to take instructions from it; that lowers the risk without removing it, so only tool servers you trust belong in the file.</p>
+<p>A tool server's token is kept in a file of its own or named by an environment variable, and never written in the configuration or in an address. A tool server started as a process does not inherit the orchestrator's environment, so one server cannot read another's token. What a tool returns is passed to the LLM, which is told not to take instructions from it; that lowers the risk without removing it, so only tool servers you trust belong in the file.</p>
 
 <h3>How it is tested</h3>
-<p>Integration tests connect the real orchestrator to a real, small tool server, once as a local process and once over HTTP, with a stand-in LLM asking for tools. Live tests give the real model that tool server: it has to look something up, switch a lamp in the right room, and explain a tool that failed.</p>
+<p>Integration tests connect the real orchestrator to a real, small tool server, once as a local process and once over HTTP, with a stand-in LLM asking for tools. Live tests give the real model that tool server: it has to look something up, switch a lamp in the right room, and explain a tool that failed. A second set gives it tools shaped like Home Assistant's and checks the state of the house afterwards, not what the model says it did. The platform's end-to-end test does the same against a real Home Assistant and its demo lights.</p>
 </div>
 <div class="rail"><div class="codeblock"><div class="cb-head"><span class="cb-title">orchestrator/tools.toml</span><span class="cb-lang">toml</span></div><pre><code class="language-toml"># reached over HTTP, on your own network
 [servers.home-assistant]
-url = "http://localhost:8123/api/mcp"
-token_env = "HA_TOKEN"
+url = "http://localhost:8123/api/mcp/assist"
+token_file = "/path/to/orchestrator/ha-token"
+only = [
+    "intent__HassTurnOn",
+    "intent__HassTurnOff",
+    "light__HassLightSet",
+    "homeassistant__GetLiveContext",
+]
 
 # started as a local process
 [servers.music]
@@ -308,18 +319,20 @@ command = "jarvis-tool-music"
 
 [servers.reminders]
 command = "jarvis-tool-reminders"</code></pre></div>
-<p class="rail-note">The format is real; these three servers are not connected yet. Adding a capability means adding a section here and restarting the orchestrator. <code>token_env</code> names an environment variable, so the token is never in the file.</p>
+<p class="rail-note">The first section is what the setup script writes; the other two servers are not built yet. Adding a capability means adding a section here and restarting the orchestrator. <code>token_file</code> names a file that holds the token, so the token is never in this one.</p>
 <div class="codeblock"><div class="cb-head"><span class="cb-title">what the LLM is offered</span><span class="cb-lang">json</span></div><pre><code class="language-json">{
-  "name": "home-assistant__set_lamp",
-  "description": "Turn the lamp on or off.",
+  "name": "home_assistant__intent_HassTurnOff",
+  "description": "Turns off/closes a device or entity. ...",
   "parameters": {
     "type": "object",
     "properties": {
-      "state": { "type": "string" }
+      "name": { "type": "string" },
+      "area": { "type": "string" },
+      "domain": { "type": "array", "items": { "type": "string" } }
     }
   }
 }</code></pre></div>
-<p class="rail-note">Illustrative. The tool itself also takes <code>room</code>; the orchestrator removes it here and fills it in from the request.</p></div>
+<p class="rail-note">Shortened. Home Assistant calls this tool <code>intent__HassTurnOff</code>. A tool of our own that takes <code>room</code> has it removed here and filled in from the request.</p></div>
 </div>
 
 <div class="row row-wide">
@@ -331,14 +344,13 @@ sequenceDiagram
     participant O as Orchestrator
     participant L as LLM
     participant T as home-assistant tools
-    HA->>O: "turn off the lamp", room = lounge
-    O->>L: conversation + tool list
-    L-->>O: call turn_off(lamp)
-    Note over O: fills in room = lounge
-    O->>T: turn_off(lamp, lounge)
-    T->>HA: switch off light.lounge_lamp
+    HA->>O: "turn off the lamp", room = Lounge
+    O->>L: conversation + room + tool list
+    L-->>O: call HassTurnOff(area Lounge, domain light)
+    O->>T: HassTurnOff(area Lounge, domain light)
+    T->>HA: switch off the lights in Lounge
     HA-->>T: off
-    T-->>O: "lounge lamp is off"
+    T-->>O: what was switched
     O->>L: tool result
     L-->>O: "Done."
     O-->>HA: reply text
@@ -462,7 +474,7 @@ sequenceDiagram
 <tr><td>Whisper</td><td class="num">10300</td><td>Docker</td><td>On the PC</td><td>Running</td></tr>
 <tr><td>Piper</td><td class="num">10200</td><td>Docker</td><td>No</td><td>Running</td></tr>
 <tr><td>Ollama</td><td class="num">11434</td><td>Natively</td><td>Yes</td><td>Running</td></tr>
-<tr><td>Orchestrator</td><td class="num">8700</td><td>Natively, for now</td><td>No</td><td>Built; no real tools connected</td></tr>
+<tr><td>Orchestrator</td><td class="num">8700</td><td>Natively, for now</td><td>No</td><td>Built; Home Assistant's tools connected</td></tr>
 <tr><td>Music Assistant</td><td class="num">8095</td><td>Docker</td><td>No</td><td>Not built</td></tr>
 </tbody></table></div>
 
@@ -507,7 +519,7 @@ OLLAMA_HOST_IP=192.168.1.20</code></pre></div>
 <tr><td><strong>5. Whole house</strong><br><em>Later</em></td><td>More pucks; follow-up without the wake word.</td><td>Each request acts in its own room.</td></tr>
 <tr><td><strong>6. Later</strong><br><em>Not planned</em></td><td>Knowledge tools, memory across conversations, Mac migration, a push-to-talk phone app.</td><td>To be specified.</td></tr>
 </tbody></table></div>
-<p>Slice 1 is in progress: the platform, the orchestrator (with tool calling and per-request timings) and the Jarvis agent that connects Home Assistant to it are built, so a typed question is answered through the orchestrator. Next is connecting Home Assistant's own tools, so that a typed request switches a demo light. The work behind each slice is tracked in <a href="https://github.com/magna-nz/jarvis/blob/main/FEATURES.md"><code>FEATURES.md</code></a> and the GitHub issues.</p>
+<p>Slice 1 is in progress: the platform, the orchestrator (with tool calling and per-request timings) and the Jarvis agent that connects Home Assistant to it are built, and Home Assistant's own tools are connected to it, so a typed question is answered through the orchestrator and a typed request switches a demo light. What slice 1 set out to do works; next is slice 2. The work behind each slice is tracked in <a href="https://github.com/magna-nz/jarvis/blob/main/FEATURES.md"><code>FEATURES.md</code></a> and the GitHub issues.</p>
 </div>
 <div class="rail"></div>
 </div>

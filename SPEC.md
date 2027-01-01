@@ -160,7 +160,10 @@ LLM.
 The configuration is `orchestrator/tools.toml`, one `[servers.<name>]` section
 per server: either a `command` to run, spoken to over stdio, or a `url` called
 over streamable HTTP, with `token_env` naming the environment variable that
-holds its token. Each tool is offered to the LLM as `<server>__<tool>`.
+holds its token or `token_file` the file. `only` limits which of a server's
+tools are offered. Each tool is offered to the LLM as `<server>__<tool>`,
+written in letters, digits and single underscores, because a model and the
+server in front of it can silently lose a call to a tool named any other way.
 
 - A server that cannot be reached is skipped and tried again on an interval. It
   costs its own tools and nothing else, at start or later.
@@ -185,11 +188,20 @@ Rules for tool servers:
 4. A tool returns a short result the LLM can turn into speech. It does not return audio.
 5. A failing tool returns an error message, and the orchestrator lets the LLM explain the failure aloud. The same goes for an unknown tool, bad arguments, a tool that is too slow and a server that has gone away.
 
+Home Assistant's tools are the exception to rule 3: they are not ours to
+shape. They find a device by `name`, `area` and `domain`, so the room cannot
+be filled in for them. The prompt tells the LLM to pass the room the request
+came from as the area when the person names none. That is a request to the
+model, measured by live tests, not a guarantee. The orchestrator connects to
+`/api/mcp/assist`, which offers only the devices exposed to Assist, with a
+long-lived token `deploy/setup.sh` makes for it, and offers the LLM a short
+list of those tools: every tool offered lengthens every prompt.
+
 Initial tool servers:
 
 | Server | Tools | Source |
 |---|---|---|
-| `home-assistant` | Device control and state | Home Assistant's MCP Server integration |
+| `home-assistant` | Device control and state | Home Assistant's MCP Server integration. Connected |
 | `music` | Play, pause, skip, volume, by room | Built; calls Music Assistant through Home Assistant |
 | `reminders` | Create, list and cancel reminders | Built; uses the orchestrator's scheduler |
 

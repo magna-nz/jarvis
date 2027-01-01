@@ -36,9 +36,15 @@ log = logging.getLogger(__name__)
 # The argument the orchestrator fills in itself (rule 3 of section 5.3).
 ROOM_ARGUMENT = "room"
 
-# What the chat completions API allows in a function name.
-_NAME_OK = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-_NAME_BAD_CHARS = re.compile(r"[^A-Za-z0-9_-]")
+# What a tool may be called when offered to the LLM: the server, two
+# underscores, the tool, in letters, digits and single underscores. The chat
+# completions API allows more, but a call to a tool named otherwise can be
+# lost without a word between the model and the server in front of it. With
+# qwen3:8b on Ollama, measured: a hyphen anywhere in the name loses every
+# call, and a second pair of underscores loses five calls in six.
+_NAME_OK = re.compile(r"^[A-Za-z0-9]+(_[A-Za-z0-9]+)*__[A-Za-z0-9]+(_[A-Za-z0-9]+)*$")
+_NAME_MAX = 64
+_NAME_BAD_RUN = re.compile(r"[^A-Za-z0-9]+")
 
 # A tool list longer than this means something is wrong with the server.
 _MAX_TOOLS_PER_SERVER = 200
@@ -64,6 +70,15 @@ class ServerConfig(BaseModel):
     # The name of an environment variable holding a bearer token. The token
     # itself never goes in the file.
     token_env: str | None = None
+    # Or the path of a file holding nothing but the token, for a token made
+    # by a script rather than typed by a person. Relative to where the
+    # orchestrator runs.
+    token_file: str | None = None
+
+    # The server's own names for the only tools to offer. Without it, every
+    # tool the server has is offered. Fewer tools means a shorter prompt and a
+    # small model choosing better.
+    only: list[str] | None = None
 
     @model_validator(mode="after")
     def _one_kind(self) -> "ServerConfig":
@@ -93,8 +108,23 @@ class ServerConfig(BaseModel):
                 raise ValueError("'url' must not have a query or a fragment; use 'token_env'")
             if self.args or self.env or self.cwd:
                 raise ValueError("'args', 'env' and 'cwd' only go with 'command'")
-        elif self.token_env is not None:
-            raise ValueError("'token_env' only goes with 'url'")
+        elif self.token_env is not None or self.token_file is not None:
+            raise ValueError("'token_env' and 'token_file' only go with 'url'")
+        if self.token_env is not None and self.token_file is not None:
+            raise ValueError("needs at most one of 'token_env' and 'token_file'")
+        if self.token_file is not None and not (
+            self.token_file.strip()
+            and len(self.token_file) <= 1024
+            and "\x00" not in self.token_file
+        ):
+            raise ValueError("'token_file' must be the path of a file")
+        if self.only is not None:
+            if not self.only:
+                raise ValueError("'only' must name at least one tool; leave it out to offer all")
+            if len(self.only) > _MAX_TOOLS_PER_SERVER or any(
+                not name.strip() or len(name) > 200 for name in self.only
+            ):
+                raise ValueError("'only' must be a list of tool names")
         return self
 
     @property
@@ -102,7 +132,7 @@ class ServerConfig(BaseModel):
         return "http" if (self.url or "").strip() else "stdio"
 
 
-_SERVER_NAME = re.compile(r"^[a-z][a-z0-9-]{0,30}$")
+_SERVER_NAME = re.compile(r"^(?=.{1,31}$)[a-z][a-z0-9]*(-[a-z0-9]+)*$")
 _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
 
 # The keywords that let a JSON Schema say more about the same object.
@@ -138,8 +168,8 @@ def load_server_configs(path: Path) -> dict[str, ServerConfig]:
     for name, body in servers.items():
         if not _SERVER_NAME.match(name):
             raise ToolConfigError(
-                f"{path}: server name {name!r} must be lower-case letters, digits and hyphens, "
-                "starting with a letter, at most 31 characters"
+                f"{path}: server name {name!r} must be lower-case letters and digits, in "
+                "words joined by single hyphens, starting with a letter, at most 31 characters"
             )
         try:
             configs[name] = ServerConfig.model_validate(body)
@@ -184,8 +214,12 @@ def describe_tool(
     server: str, remote_name: str, description: str | None, schema: Any
 ) -> Tool | None:
     """A server's tool as the LLM will see it, or None if it cannot be offered."""
-    name = f"{server}__{_NAME_BAD_CHARS.sub('_', remote_name)}"
-    if not _NAME_OK.match(name):
+    # Each part in words joined by single underscores, so the one "__" is
+    # where the server's part stops and two servers cannot offer one name.
+    ours = _NAME_BAD_RUN.sub("_", server).strip("_")
+    theirs = _NAME_BAD_RUN.sub("_", remote_name).strip("_")
+    name = f"{ours}__{theirs}"
+    if len(name) > _NAME_MAX or not _NAME_OK.match(name):
         return None
     try:
         parameters = copy.deepcopy(schema) if isinstance(schema, dict) else {}
@@ -321,6 +355,9 @@ class ToolServer:
     ) -> None:
         self.name = name
         self._config = config
+        self._only = frozenset(config.only) if config is not None and config.only else None
+        # Names in 'only' the server turned out not to have, already warned of.
+        self._missing_warned: frozenset[str] = frozenset()
         # Tests pass a server object here to connect to it in-process.
         self._target = target
         self._call_timeout = call_timeout_seconds
@@ -515,6 +552,8 @@ class ToolServer:
                 # itself there.
                 raise ToolConfigError("the environment variable named by 'token_env' is not set")
             headers["Authorization"] = f"Bearer {token}"
+        elif config.token_file:
+            headers["Authorization"] = f"Bearer {_token_from(config.token_file)}"
         # This HTTP client is ours, so it is ours to close: the stack does
         # that when the connection ends.
         http_client = await stack.enter_async_context(create_mcp_http_client(headers=headers))
@@ -527,6 +566,7 @@ class ToolServer:
 
     async def _list_tools(self, client: Any, *, fresh: bool = False) -> dict[str, Tool]:
         tools: dict[str, Tool] = {}
+        seen: set[str] = set()
         cursor: str | None = None
         while True:
             if fresh:
@@ -536,6 +576,8 @@ class ToolServer:
             else:
                 page = await client.list_tools(cursor=cursor)
             for remote in page.tools:
+                if self._only is not None and remote.name not in self._only:
+                    continue
                 tool = describe_tool(
                     self.name, remote.name, remote.description, remote.input_schema
                 )
@@ -552,9 +594,25 @@ class ToolServer:
                         "tool server %s: only the first %d tools are used", self.name, len(tools)
                     )
                     return tools
+                seen.add(remote.name)
             cursor = getattr(page, "next_cursor", None)
             if not cursor:
+                self._warn_of_missing(seen)
                 return tools
+
+    def _warn_of_missing(self, seen: set[str]) -> None:
+        """Says once when 'only' names a tool the server does not have: a
+        misspelt name would otherwise just be a tool that never appears."""
+        if self._only is None:
+            return
+        missing = frozenset(self._only - seen)
+        for name in sorted(missing - self._missing_warned):
+            log.warning(
+                "tool server %s: 'only' names %r, which the server does not have",
+                self.name,
+                name[:80],
+            )
+        self._missing_warned = missing
 
     async def call(self, tool: Tool, arguments: dict[str, Any]) -> tuple[bool, str]:
         """Runs a tool. Returns whether it worked, and its text."""
@@ -595,13 +653,39 @@ class ToolServer:
         return False, f"the {self.name} tools are not available right now"
 
 
+# Far longer than any token, far shorter than a file opened by mistake.
+_MAX_TOKEN_FILE_BYTES = 8192
+
+
+def _token_from(path: str) -> str:
+    """The token in a file. Read each time a connection is made, so a token
+    that is replaced is picked up without a restart.
+
+    No message here repeats the path or anything read: a token put where the
+    path belongs, or a file that is not a token, must not end up in a log.
+    """
+    try:
+        file = Path(path)
+        if not file.is_file():
+            raise ToolConfigError("the file named by 'token_file' is not there")
+        if file.stat().st_size > _MAX_TOKEN_FILE_BYTES:
+            raise ToolConfigError("the file named by 'token_file' is too large to be a token")
+        token = file.read_text(encoding="ascii").strip()
+    except (OSError, ValueError):
+        raise ToolConfigError("the file named by 'token_file' cannot be read") from None
+    if not token or any(not 33 <= ord(char) <= 126 for char in token):
+        raise ToolConfigError("the file named by 'token_file' does not hold one token")
+    return token
+
+
 def _renamed(tool: Tool, taken: dict[str, Tool]) -> Tool | None:
     """Two tools of one server can differ only in characters the API does not
     allow in a name. The later one gets a number on the end."""
     for number in range(2, 100):
         name = f"{tool.name}_{number}"
         if name not in taken:
-            return dataclasses.replace(tool, name=name) if _NAME_OK.match(name) else None
+            fits = len(name) <= _NAME_MAX and _NAME_OK.match(name)
+            return dataclasses.replace(tool, name=name) if fits else None
     return None
 
 
