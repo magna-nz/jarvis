@@ -36,7 +36,16 @@ case $ORCHESTRATOR_PORT in
 esac
 # These would otherwise win over the test's own .env, or change what setup.sh
 # does, and could point the test at an orchestrator that is really in use.
-unset ORCHESTRATOR_HOST_IP ORCHESTRATOR_URL USE_ORCHESTRATOR TEST_ROOM
+unset ORCHESTRATOR_HOST_IP ORCHESTRATOR_URL USE_ORCHESTRATOR TEST_ROOM TEST_LIGHT_AREAS
+# An inherited log path could be a real file; the test's log stays in its own directory.
+unset LOG_FILE
+for port in "$HA_PORT" "$WHISPER_PORT" "$PIPER_PORT"; do
+  case $port in
+    ''|*[!0-9]*|0*|8700|8123|10300|10200)
+      echo "The test's ports must be port numbers, and not the ones the real services use." >&2
+      exit 1 ;;
+  esac
+done
 export ORCHESTRATOR_PORT
 # Where the test's orchestrator listens. Docker Desktop reaches this machine's
 # own address; on Linux a container reaches the host at the bridge's gateway.
@@ -127,6 +136,11 @@ sed -e "s/^HA_PORT=.*/HA_PORT=$HA_PORT/" \
     -e "s/^PIPER_PORT=.*/PIPER_PORT=$PIPER_PORT/" \
     -e "s/^ORCHESTRATOR_PORT=.*/ORCHESTRATOR_PORT=$ORCHESTRATOR_PORT/" "$work/.env.example" >"$work/.env"
 cd "$work"
+# Where setup.sh keeps the orchestrator's token and tool list: here, not in
+# the real orchestrator/.
+mkdir -p "$work/orchestrator-run"
+export HA_TOKEN_FILE="$work/orchestrator-run/ha-token"
+export TOOLS_FILE="$work/orchestrator-run/tools.toml"
 user=tester
 model=$(grep -E '^OLLAMA_MODEL=' .env | cut -d= -f2-)
 voice=$(grep -E '^PIPER_VOICE=' .env | cut -d= -f2-)
@@ -163,14 +177,36 @@ has "the LLM answered through the pipeline" "answer: "
 has "without an orchestrator the Jarvis agent is not added" "Home Assistant will ask Ollama directly until then."
 has "and the answer is Ollama's own" "the answer came from Ollama directly"
 has "Home Assistant answers a simple command itself" "Home Assistant answered that itself, before the agent"
+has "Home Assistant's tool server was added" "added the tool server"
+has "a token was made for the orchestrator" "made the token 'Jarvis orchestrator'"
+[ -z "$(ls -A "$work/orchestrator-run" | grep -v -e '^ha-token$' -e '^tools.toml$' || true)" ] \
+  && ok "no part-written token is left beside it" || die "something else was left beside the token"
+[ -z "$(docker compose exec -T homeassistant sh -c 'ls /tmp/jarvis-orchestrator-token.* 2>/dev/null' || true)" ] \
+  && ok "no copy of the token is left in the container" || die "the token was left in the container"
+grep -q '"intent__HassTurnOff",' "$TOOLS_FILE" && [ "$(grep -c '^    "' "$TOOLS_FILE")" -eq 4 ] \
+  && ok "it offers the short list of tools" || die "tools.toml does not have the short list"
+[ -s "$HA_TOKEN_FILE" ] && ok "the token is in its file" || die "there is no token file"
+[ "$(ls -l "$HA_TOKEN_FILE" | cut -c1-10)" = "-rw-------" ] && ok "only its owner can read it" \
+  || die "the token file can be read by others"
+lacks_secret "the token is not in the output" "$(cat "$HA_TOKEN_FILE")"
+grep -q '^\[servers\.home-assistant\]' "$TOOLS_FILE" && ok "the orchestrator's tool list was written" \
+  || die "tools.toml was not written"
+grep -qF "/api/mcp/assist" "$TOOLS_FILE" && ok "it uses only the part of the tool server for exposed devices" \
+  || die "tools.toml does not point at the Assist tools"
 has "the run's login was revoked" "this run's login was revoked"
 lacks_secret "the password is not in the output" "$password"
 out=$(cat setup.log); lacks_secret "the password is not in setup.log" "$password"
+lacks_secret "the token is not in setup.log" "$(cat "$HA_TOKEN_FILE")"
+first_token=$(cat "$HA_TOKEN_FILE")
 
 step "Run again"
 expect_ok "a second run succeeds" setup_as "$user" "$password"
 has "it logs in with the same password" "logged in"
 has "nothing is recreated" "already exists with these settings"
+has "the tool server is not added twice" "the tool server (Model Context Protocol Server) is already added"
+has "the token is kept" "still works; it is kept"
+[ "$(cat "$HA_TOKEN_FILE")" = "$first_token" ] && ok "the token file is unchanged" || die "the token was replaced"
+has "the tool list is left alone" "already has a home-assistant server"
 expect_fail "the password without its leading and trailing spaces is refused" \
   setup_as "$user" "${password# }"
 has "because the login was refused" "refused the login"
@@ -252,7 +288,6 @@ ollama_port=$(grep -E '^OLLAMA_PORT=' .env | cut -d= -f2-)
 # neither orchestrator/.env nor orchestrator/tools.toml: the test must not
 # start the tool servers, or use the LLM address, of a real setup.
 ( cd "$here/../orchestrator" && uv sync --quiet ) || die "uv could not prepare the orchestrator"
-mkdir -p "$work/orchestrator-run"
 start_orchestrator() {
   ( cd "$work/orchestrator-run" && exec env \
       ORCHESTRATOR_HOST="$ORCHESTRATOR_HOST" ORCHESTRATOR_PORT="$ORCHESTRATOR_PORT" \
@@ -278,7 +313,11 @@ turns() { grep -c ' turn {' "$orchestrator_log" || true; }
 start_orchestrator && ok "the orchestrator started on port $ORCHESTRATOR_PORT" \
   || { out=$(cat "$orchestrator_log"); die "the orchestrator did not start"; }
 room="Test Kitchen"
-expect_ok "setup succeeds" setup_with TEST_ROOM="$room" "$user" "$password"
+in_rooms() {
+  ( export TEST_ROOM="$room" TEST_LIGHT_AREAS="light.kitchen_lights=Kitchen,light.bed_light=Bedroom"
+    setup_as "$@" )
+}
+expect_ok "setup succeeds" in_rooms "$user" "$password"
 has "setup reached the orchestrator from inside Home Assistant" "something answers at the orchestrator's address"
 has "the Jarvis agent was added" "added the Jarvis agent: 'Jarvis'"
 has "the pipeline was moved to it" "conversation_engine: conversation.jarvis"
@@ -299,6 +338,66 @@ has "the agent is not added twice" "the Jarvis agent is already added"
 has "it is checked against the orchestrator" "the orchestrator answers there"
 has "nothing is recreated" "already exists with these settings"
 has "it still answers through the orchestrator" "the answer came through the orchestrator"
+
+step "Switching a demo light through the orchestrator"
+# The token goes to curl on its standard input, never on a command line.
+with_token() {
+  printf 'header = "Authorization: Bearer %s"\n' "$(tr -d '\r\n' <"$HA_TOKEN_FILE")" \
+    | curl -q -s -m 10 --config - "$@"
+}
+light() { with_token "http://localhost:$HA_PORT/api/states/$1" | sed -n 's/.*"state":"\([a-z]*\)".*/\1/p'; }
+switch() {
+  with_token -o /dev/null -H 'Content-Type: application/json' -d "{\"entity_id\": \"$2\"}" \
+    "http://localhost:$HA_PORT/api/services/light/turn_$1"
+  local i
+  for i in $(seq 1 10); do [ "$(light "$2")" = "$1" ] && return 0; sleep 0.5; done
+  return 1
+}
+jarvis_ask() {
+  "$here/../orchestrator/.venv/bin/jarvis" ask --quiet \
+    --url "http://$ORCHESTRATOR_HOST:$ORCHESTRATOR_PORT" "$@"
+}
+# asked_until <light> <state> <what to ask...>: a real model is answering, so
+# it is given three goes before the light not changing counts against it.
+asked_until() {
+  local entity=$1 state=$2 i; shift 2
+  for i in 1 2 3; do
+    out=$(jarvis_ask "$@" 2>&1 || true)
+    sleep 1
+    [ "$(light "$entity")" = "$state" ] && return 0
+  done
+  return 1
+}
+connected=no
+for i in $(seq 1 60); do
+  if curl -s -m 2 "http://$ORCHESTRATOR_HOST:$ORCHESTRATOR_PORT/healthz" | grep -q '"home-assistant": *"connected"'; then
+    connected=yes; break
+  fi
+  sleep 1
+done
+[ "$connected" = yes ] && ok "the orchestrator is connected to Home Assistant's tools, with the token from the file" \
+  || { out=$(tail -n 20 "$orchestrator_log"); die "the orchestrator did not connect to Home Assistant's tools"; }
+switch on light.kitchen_lights && switch on light.bed_light || die "could not switch the demo lights on to begin with"
+asked_until light.kitchen_lights off "Turn off the kitchen lights" \
+  && ok "a typed request switched the demo light off" || die "the kitchen lights are still on"
+[ "$(light light.bed_light)" = on ] && ok "the light in the other room was left alone" \
+  || die "the bed light was switched off too"
+switch on light.kitchen_lights || die "could not switch the kitchen lights back on"
+asked_until light.bed_light off --room Bedroom "Turn off the light" \
+  && ok "'the light', asked from the bedroom, meant the bedroom's" || die "the bed light is still on"
+[ "$(light light.kitchen_lights)" = on ] && ok "and not the kitchen's" || die "the kitchen lights were switched off too"
+# The same words from the other room: ignoring the room cannot pass both.
+switch on light.bed_light || die "could not switch the bed light back on"
+asked_until light.kitchen_lights off --room Kitchen "Turn off the light" \
+  && ok "the same words from the kitchen meant the kitchen's" || die "the kitchen lights are still on"
+[ "$(light light.bed_light)" = on ] && ok "and not the bedroom's" || die "the bed light was switched off too"
+switch on light.kitchen_lights || die "could not switch the kitchen lights back on"
+asked_until light.bed_light off --room Bedroom "Turn off the lamp" \
+  && ok "'the lamp' is the light in the room" || die "the bed light is still on after 'the lamp'"
+[ "$(light light.kitchen_lights)" = on ] && ok "and only that one" || die "the kitchen lights were switched off too"
+out=$(cat "$orchestrator_log")
+has "the orchestrator's log shows Home Assistant's tool doing it" '"name": "home_assistant__intent_HassTurnOff", "ms": '
+lacks_secret "the token is not in the orchestrator's log" "$(cat "$HA_TOKEN_FILE")"
 
 step "With the orchestrator stopped"
 stop_orchestrator

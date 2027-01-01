@@ -24,7 +24,7 @@ pytestmark = pytest.mark.live
 
 
 @pytest.fixture(scope="module")
-def settings() -> Settings:
+def settings(tmp_path_factory) -> Settings:
     settings = Settings()
     headers = {"Authorization": f"Bearer {settings.llm_api_key}"} if settings.llm_api_key else {}
     try:
@@ -40,11 +40,16 @@ def settings() -> Settings:
             models = None
         if models is not None and settings.llm_model not in models:
             pytest.skip(f"the LLM at {settings.llm_base_url} does not have {settings.llm_model}")
-    return settings
+    # Never the tools.toml in this directory: once setup has run, that one
+    # reaches the real Home Assistant, and a test must not switch real lights.
+    no_tools = tmp_path_factory.mktemp("no-tools") / "tools.toml"
+    no_tools.write_text("")
+    return settings.model_copy(update={"tools_config": str(no_tools)})
 
 
 @pytest.fixture(scope="module")
 def jarvis(settings) -> Iterator[httpx.Client]:
+    assert settings.tools_config, "a live test must never find the real tools.toml"
     with serve(create_app(settings)) as url, httpx.Client(base_url=url, timeout=120) as http:
         # The first request loads the model into memory, which can take a while.
         http.post("/v1/converse", json={"text": "Hello."}).raise_for_status()

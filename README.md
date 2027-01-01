@@ -7,9 +7,10 @@ tools, and speaks the answer back in the room you asked from.
 **Status: early build.** The platform runs on a development Mac: Home
 Assistant, Whisper, Piper and a local LLM, set up by one command, answer a
 typed question. The orchestrator is built: it answers a question through the
-LLM, keeps a short conversation, and can call tools on any tool server it is
-given. No real tool server is connected yet and Home Assistant does not send
-it requests yet; those and the room hardware are designed but not built.
+LLM, keeps a short conversation, and calls tools. Home Assistant sends it typed
+questions, and Home Assistant's own tools are connected to it, so a typed
+request switches a light. The room hardware, reminders and music are designed
+but not built.
 
 ```bash
 cd deploy && ./setup.sh

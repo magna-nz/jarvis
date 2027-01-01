@@ -60,6 +60,24 @@ pipeline's conversation agent. The agent's code is mounted into the container
 from `homeassistant/custom_components/jarvis` in this repo. The log says
 `the answer came through the orchestrator`.
 
+`setup.sh` also gives the orchestrator Home Assistant's tools, which is how
+Jarvis switches devices:
+
+- It adds Home Assistant's own tool server (the "Model Context Protocol
+  Server" integration).
+- It makes a long-lived access token named `Jarvis orchestrator` (a
+  replacement has the time it was made after the name) and keeps it
+  in `orchestrator/ha-token`, readable only by you and ignored by git. The
+  token is never printed or logged. A later run keeps a token that still
+  works and replaces one that does not. You can see and remove it in Home
+  Assistant under your profile's Security tab; it lasts ten years.
+- If there is no `orchestrator/tools.toml`, it writes one that connects the
+  orchestrator to those tools. One that exists is never changed: the log says
+  what to add. Restart the orchestrator to pick the file up.
+
+The token lets its holder control the devices exposed to Assist as you. With
+`USE_ORCHESTRATOR=no` none of this is done.
+
 When it is not running, `setup.sh` says so and puts the pipeline on the
 Ollama agent: Home Assistant asks the model directly and everything else
 works as before. Start the orchestrator and run `setup.sh` again to switch.
@@ -294,8 +312,11 @@ Log in with the same account as on the first machine.
   `SKIP_CONFIGURE=1 ./setup.sh` leaves it, is replaced without asking.
 - **Both machines should run the same Home Assistant version**, which they do
   if `HA_IMAGE` in `.env` matches. Import warns when they differ.
-- **Not carried across:** `.env`, which differs between machines, and the
-  Ollama model, which `setup.sh` pulls.
+- **Not carried across:** `.env`, which differs between machines, the
+  Ollama model, which `setup.sh` pulls, and the orchestrator's token and
+  `tools.toml`, which live in `orchestrator/`. Run `setup.sh` on the new
+  machine after importing: it makes a new token there, and writes
+  `tools.toml` if there is none.
 
 ## Moving to the PC
 

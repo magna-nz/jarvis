@@ -10,6 +10,7 @@ import http.server
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -145,3 +146,80 @@ def test_the_token_is_sent_to_an_http_tool_server(tmp_path, monkeypatch):
         thread.join()
         httpd.server_close()
     assert seen and set(seen) == {"Bearer tok123"}
+
+
+def test_a_token_from_a_file_is_sent_and_a_replaced_one_is_picked_up(tmp_path):
+    seen: list[str | None] = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            seen.append(self.headers.get("Authorization"))
+            self.send_response(500)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    httpd = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    token = tmp_path / "ha-token"
+    try:
+        config = write_config(
+            tmp_path,
+            f'[servers.demo]\nurl = "http://127.0.0.1:{httpd.server_port}/mcp"\n'
+            f'token_file = "{token}"\n',
+        )
+        settings = Settings(tools_config=config, tool_retry_seconds=0.1)
+        # Not there yet: the orchestrator still starts, with that server down.
+        with TestClient(create_app(settings, llm=FakeLLM("hi"))) as client:
+            assert client.get("/healthz").json()["tool_servers"] == {"demo": "unavailable"}
+            assert seen == []
+            token.write_text("first\n")
+            deadline = time.monotonic() + 10
+            while "Bearer first" not in seen and time.monotonic() < deadline:
+                time.sleep(0.05)
+            token.write_text("second\n")
+            while "Bearer second" not in seen and time.monotonic() < deadline:
+                time.sleep(0.05)
+    finally:
+        httpd.shutdown()
+        thread.join()
+        httpd.server_close()
+    assert "Bearer first" in seen and "Bearer second" in seen
+
+
+def test_a_token_replaced_while_connected_makes_a_new_connection(tmp_path, caplog):
+    """A connection keeps the token it was made with, so a replaced token
+    has to end it: the old one may have been revoked."""
+    from tests.fakes import free_port
+    from tests.integration.test_http_tools import start_http_tool_server, stop
+
+    port = free_port()
+    process = start_http_tool_server(port)
+    token = tmp_path / "ha-token"
+    token.write_text("first\n")
+    try:
+        config = write_config(
+            tmp_path,
+            f'[servers.demo]\nurl = "http://127.0.0.1:{port}/mcp"\ntoken_file = "{token}"\n',
+        )
+        settings = Settings(tools_config=config, tool_retry_seconds=0.2)
+        with caplog.at_level("INFO"), TestClient(create_app(settings, llm=FakeLLM("hi"))) as client:
+            assert client.get("/healthz").json()["tool_servers"] == {"demo": "connected"}
+
+            def connections() -> int:
+                return sum("demo connected" in r.getMessage() for r in caplog.records)
+
+            time.sleep(1)
+            assert connections() == 1, "an unchanged token must not cost the connection"
+            token.write_text("second\n")
+            deadline = time.monotonic() + 10
+            while connections() < 2 and time.monotonic() < deadline:
+                time.sleep(0.05)
+            assert connections() == 2
+            assert any("token changed" in r.getMessage() for r in caplog.records)
+            assert client.get("/healthz").json()["tool_servers"] == {"demo": "connected"}
+    finally:
+        stop(process)
+    assert not any("first" in r.getMessage() or "second" in r.getMessage() for r in caplog.records)

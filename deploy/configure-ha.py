@@ -10,6 +10,9 @@ deploy/README.md do by hand:
     there is no orchestrator, and makes it the preferred one
   - asks a question through the pipeline and prints the answer
   - checks that Home Assistant still answers simple commands itself
+  - adds Home Assistant's own tool server (MCP), through which the
+    orchestrator switches devices, and on request makes the orchestrator a
+    token for it
 
 Safe to run again: each step is skipped when it is already done.
 
@@ -30,8 +33,10 @@ HA_IMAGE. Last checked against Home Assistant 2026.11.1.
 """
 
 import asyncio
+import contextlib
 import getpass
 import os
+import re
 import sys
 import time
 from datetime import datetime
@@ -60,6 +65,10 @@ SETTINGS = {
     # auto: use the orchestrator if it answers, and Ollama directly if not;
     # yes: fail if it does not answer; no: Home Assistant asks Ollama directly.
     "USE_ORCHESTRATOR": "auto",
+    # Where to leave a new long-lived token for the orchestrator: a path in
+    # this container. Empty: none is made. setup.sh sets it, collects the
+    # file and removes it; the token is never printed.
+    "TOOLS_TOKEN_FILE": "",
     "ASSISTANT_NAME": "Jarvis",
     "ASSISTANT_LANGUAGE": "en",
     "TEST_QUESTION": "What is the capital of France?",
@@ -71,6 +80,9 @@ SETTINGS = {
     # area of this name and asks from it, to see the room reach the
     # orchestrator. It adds an area, so it is never set for a real setup.
     "TEST_ROOM": "",
+    # For deploy/test-stack.sh only: puts demo devices in areas, as
+    # "light.kitchen_lights=Kitchen,light.bed_light=Bedroom".
+    "TEST_LIGHT_AREAS": "",
 }
 
 # How long Home Assistant may take to answer one websocket message.
@@ -556,6 +568,118 @@ async def ensure_jarvis(ha):
     return entity
 
 
+# The name the orchestrator's token goes by in Home Assistant, under the
+# account's Security tab.
+TOKEN_NAME = "Jarvis orchestrator"
+# That name, or that name and the time a later run made its replacement.
+TOKEN_NAMES = re.compile(re.escape(TOKEN_NAME) + r"( \(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\))?")
+
+
+async def ensure_tool_server(ha):
+    """Adds Home Assistant's MCP server, which offers its devices as tools.
+
+    The orchestrator uses the part of it that serves the Assist API: the
+    devices exposed to Assist, and nothing that administers Home Assistant.
+    """
+    entries = await ha.request("GET", "/api/config/config_entries/entry")
+    if any(e["domain"] == "mcp_server" for e in entries):
+        log("the tool server (Model Context Protocol Server) is already added")
+        return
+    flow = await ha.request(
+        "POST",
+        "/api/config/config_entries/flow",
+        json={"handler": "mcp_server", "show_advanced_options": False},
+    )
+    reply = await ha.request(
+        "POST", f"/api/config/config_entries/flow/{flow['flow_id']}", json={}
+    )
+    if reply.get("type") != "create_entry":
+        if reply.get("flow_id"):
+            await ha.request(
+                "DELETE", f"/api/config/config_entries/flow/{reply['flow_id']}", quiet=True
+            )
+        raise Failed(
+            "Home Assistant could not add its tool server (Model Context Protocol Server): "
+            f"{reply.get('errors') or reply.get('reason') or reply.get('type')}"
+        )
+    log(f"added the tool server: '{reply['title']}'")
+
+
+async def make_tools_token(ha):
+    """Makes the orchestrator a long-lived token and leaves it in a file here.
+
+    An earlier one of the same name is removed first, so that running setup
+    again replaces the token rather than collecting them. Nothing about the
+    token is logged or printed.
+    """
+    path = setting("TOOLS_TOKEN_FILE")
+    if not path:
+        log("no new token for the orchestrator was asked for")
+        return
+
+    async def ours():
+        return [
+            token["id"]
+            for token in await ha.command("auth/refresh_tokens")
+            if token.get("type") == "long_lived_access_token"
+            and TOKEN_NAMES.fullmatch(str(token.get("client_name", "")))
+        ]
+
+    # The new one is made and safely written before the earlier ones go, so
+    # a failure part-way never leaves the orchestrator with no token at all.
+    # Home Assistant wants each name once, hence the time in the new one's.
+    earlier = await ours()
+    name = TOKEN_NAME if not earlier else f"{TOKEN_NAME} ({time.strftime('%Y-%m-%d %H:%M:%S')})"
+    token = await ha.command("auth/long_lived_access_token", client_name=name, lifespan=3650)
+    part = path + ".part"
+    made_part = False
+    try:
+        # Created for this user only, and never opened if something is there.
+        # Written whole under another name first: a file at the real path is
+        # always a complete token.
+        handle = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        made_part = True
+        with os.fdopen(handle, "w") as file:
+            file.write(token + "\n")
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(part, path)
+    except OSError as error:
+        kind = type(error).__name__
+        if made_part:
+            with contextlib.suppress(OSError):
+                os.unlink(part)
+        # Only the one this run made: it is the one with this run's name.
+        for made in await ha.command("auth/refresh_tokens"):
+            if made.get("client_name") == name and made["id"] not in earlier:
+                await ha.command("auth/delete_refresh_token", refresh_token_id=made["id"])
+        raise Failed(f"Could not write the token file ({kind}). The new token was removed.") from None
+    for token_id in earlier:
+        await ha.command("auth/delete_refresh_token", refresh_token_id=token_id)
+        log("removed an earlier token made for the orchestrator")
+    log(f"made the token '{name}' (it lasts ten years; it is listed under your")
+    log("profile's Security tab, where it can be removed)")
+
+
+async def place_test_lights(ha):
+    """For test-stack.sh: puts demo devices in areas, so a request for "the
+    light" in a room has one light to mean."""
+    wanted = setting("TEST_LIGHT_AREAS")
+    if not wanted:
+        return
+    areas = {a["name"]: a["area_id"] for a in await ha.command("config/area_registry/list")}
+    registry = await ha.command("config/entity_registry/list")
+    for pair in wanted.split(","):
+        entity, _, area = pair.partition("=")
+        if area not in areas:
+            areas[area] = (await ha.command("config/area_registry/create", name=area))["area_id"]
+        device = next((e["device_id"] for e in registry if e["entity_id"] == entity), None)
+        if not device:
+            raise Failed(f"{entity} has no device to put in '{area}'.")
+        await ha.command("config/device_registry/update", device_id=device, area_id=areas[area])
+        log(f"{entity} is in '{area}'")
+
+
 async def remove_replaced_agent(ha, entry_id, old_entity, new_entity, keep=()):
     """Removes the agent the pipeline used before, if this script made it.
 
@@ -834,6 +958,16 @@ async def main():
 
             say("The LLM: Ollama")
             conversation, ollama_entry = await ensure_ollama(ha)
+
+            say("Home Assistant's tools, for the orchestrator")
+            if setting("USE_ORCHESTRATOR").lower() not in ("auto", "yes", "no"):
+                raise Failed("USE_ORCHESTRATOR must be auto, yes or no.")
+            if setting("USE_ORCHESTRATOR").lower() == "no":
+                log("USE_ORCHESTRATOR=no: the tool server is not added")
+            else:
+                await ensure_tool_server(ha)
+                await make_tools_token(ha)
+                await place_test_lights(ha)
 
             say("The Jarvis agent and the orchestrator")
             ollama_agent = conversation

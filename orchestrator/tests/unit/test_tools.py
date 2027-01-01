@@ -60,7 +60,7 @@ def test_an_empty_file_means_no_servers(tmp_path):
         ('[servers.demo]\ncommand = "x"\nurl = "http://h/mcp"\n', "exactly one of"),
         ('[servers.demo]\nurl = "localhost:1/mcp"\n', "must start with http"),
         ('[servers.demo]\nurl = "http://h/mcp"\nargs = ["a"]\n', "only go with 'command'"),
-        ('[servers.demo]\ncommand = "x"\ntoken_env = "T"\n', "only goes with 'url'"),
+        ('[servers.demo]\ncommand = "x"\ntoken_env = "T"\n', "only go with 'url'"),
         ('[servers.demo]\ncommand = "x"\ntoken = "secret"\n', "token"),
         ('[servers.Demo]\ncommand = "x"\n', "server name 'Demo'"),
         ('[servers."a b"]\ncommand = "x"\n', "server name"),
