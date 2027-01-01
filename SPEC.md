@@ -194,10 +194,10 @@ be filled in for them. The prompt tells the LLM to pass the room the request
 came from as the area when the person names none. That is a request to the
 model, measured by live tests, not a guarantee. Two mistakes a small model
 keeps making with such tools are corrected by the orchestrator itself, for
-any tool that takes `name`, `area` and `domain`: a word for a kind of thing
+any tool that takes `name`, `area` and `domain` and no `room`: a word for a kind of thing
 passed as a name ("Lamp") becomes the lights in the area given or the
-request's room, and a named device not found in the area given is looked for
-once more by name alone. An area is never tried alone. The orchestrator connects to
+request's room, and a call with a name and an area that the server answers with an error is made
+once more without the area. An area is never tried alone. The orchestrator connects to
 `/api/mcp/assist`, which offers only the devices exposed to Assist, with a
 long-lived token `deploy/setup.sh` makes for it, and offers the LLM a short
 list of those tools: every tool offered lengthens every prompt.

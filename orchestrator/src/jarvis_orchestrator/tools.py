@@ -297,6 +297,11 @@ def aim_at_devices(tool: Tool, arguments: dict[str, Any], room: str | None) -> d
     # lights is most of a house.
     if not arguments.get("area") and not room:
         return arguments
+    # A domain the model gave that is not the word's own is left as it is:
+    # "lights" with the domain "switch" must not become every switch there.
+    given = arguments.get("domain")
+    if given and given != domain and given != [domain]:
+        return arguments
     aimed = {key: value for key, value in arguments.items() if key != "name"}
     if not arguments.get("area"):
         aimed["area"] = room
@@ -317,9 +322,9 @@ def without_the_area(tool: Tool, arguments: dict[str, Any]) -> dict[str, Any] | 
         return None
     if not isinstance(arguments.get("name"), str) or not arguments["name"].strip():
         return None
-    # The domain goes too: the model's guess at it can be what hid the device,
-    # and a device's own name needs no narrowing.
-    return {k: v for k, v in arguments.items() if k not in ("area", "floor", "domain")}
+    # The domain stays: by name alone, "turn on" would also open a cover or
+    # lock a lock that happened to have the name.
+    return {k: v for k, v in arguments.items() if k not in ("area", "floor")}
 
 
 class Refusal(str):

@@ -242,7 +242,8 @@ uv run jarvis ask --room Bedroom "turn off the light"
   the area it gave, or else in the room the request came from. (With no area
   and no room nothing is changed: a domain alone would be every light in the
   house.) And given a device by name, the model adds the room it is in: if
-  the server finds nothing, the call is made once more with the name alone.
+  the server answers with an error, the call is made once more without the
+  area. (Not after a timeout: the first call may still be running.)
   An area is never tried alone, so a device that does not exist switches
   nothing.
 - **What it cannot do yet.** Nothing tells the LLM what your devices are

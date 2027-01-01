@@ -58,9 +58,19 @@ def test_an_area_the_model_gave_is_kept_over_the_room():
     assert aim_at_devices(TOOL, sent, "Kitchen") == {"area": "Bedroom", "domain": ["light"]}
 
 
-def test_a_domain_the_model_gave_is_kept():
-    sent = {"name": "lamp", "domain": ["switch"]}
-    assert aim_at_devices(TOOL, sent, "Hall") == {"area": "Hall", "domain": ["switch"]}
+def test_a_domain_that_is_not_the_words_own_leaves_the_call_alone():
+    """ "Lights" with the domain "switch" must not become every switch there."""
+    sent = {"name": "lights", "area": "Kitchen", "domain": ["switch"]}
+    assert aim_at_devices(TOOL, sent, "Kitchen") == sent
+    assert aim_at_devices(TOOL, {"name": "lamp", "domain": ["light", "fan"]}, "Hall") == {
+        "name": "lamp",
+        "domain": ["light", "fan"],
+    }
+
+
+def test_a_tool_without_a_domain_is_not_one_of_these():
+    schema = {"type": "object", "properties": {"name": {}, "area": {}}}
+    assert not describe_tool("demo", "find", "", schema).finds_devices
 
 
 def test_with_no_room_and_no_area_nothing_is_changed():
@@ -100,9 +110,13 @@ def test_a_single_domain_is_given_where_the_tool_takes_one():
 
 def test_the_second_try_is_the_name_alone():
     sent = {"name": "Reading Lamp", "area": "Kitchen", "domain": ["light"]}
-    assert without_the_area(TOOL, sent) == {"name": "Reading Lamp"}
+    assert without_the_area(TOOL, sent) == {"name": "Reading Lamp", "domain": ["light"]}
     kept = {"name": "Bed Light", "area": "Hall", "floor": "Up", "domain": ["fan"], "brightness": 40}
-    assert without_the_area(TOOL, kept) == {"name": "Bed Light", "brightness": 40}
+    assert without_the_area(TOOL, kept) == {
+        "name": "Bed Light",
+        "domain": ["fan"],
+        "brightness": 40,
+    }
 
 
 def test_a_floor_is_not_enough_to_take_the_name_out():
@@ -221,6 +235,35 @@ async def test_a_timeout_reported_by_the_tool_library_is_not_a_refusal(home, mon
     worked, text = await server.call(tool, {"name": "Reading Lamp", "area": "Kitchen"})
     assert not worked and not isinstance(text, Refusal)
     made.clear()
+    result = await tools.call(OFF, '{"name": "Reading Lamp", "area": "Kitchen"}', room="Kitchen")
+    assert not result.ok and len(made) == 1
+
+
+@pytest.mark.parametrize("failure", ["slow", "closed", "broken"])
+async def test_a_call_that_timed_out_or_lost_its_connection_is_made_once(
+    home, monkeypatch, failure
+):
+    import asyncio
+
+    from mcp import ConnectionClosedError
+    from mcp.shared.exceptions import MCPError
+
+    tools, _, _ = home
+    server, _tool = tools.tools[OFF]
+    made = []
+
+    async def fails(name, arguments):
+        made.append(arguments)
+        if failure == "slow":
+            await asyncio.sleep(30)
+        if failure == "closed":
+            gone = ConnectionClosedError.__new__(ConnectionClosedError)
+            MCPError.__init__(gone, -1, "closed")
+            raise gone
+        raise RuntimeError("the pipe broke")
+
+    monkeypatch.setattr(server._connection.client, "call_tool", fails)
+    monkeypatch.setattr(server, "_call_timeout", 0.2)
     result = await tools.call(OFF, '{"name": "Reading Lamp", "area": "Kitchen"}', room="Kitchen")
     assert not result.ok and len(made) == 1
 

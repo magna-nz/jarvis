@@ -65,7 +65,8 @@ Jarvis switches devices:
 
 - It adds Home Assistant's own tool server (the "Model Context Protocol
   Server" integration).
-- It makes a long-lived access token named `Jarvis orchestrator` and keeps it
+- It makes a long-lived access token named `Jarvis orchestrator` (a
+  replacement has the time it was made after the name) and keeps it
   in `orchestrator/ha-token`, readable only by you and ignored by git. The
   token is never printed or logged. A later run keeps a token that still
   works and replaces one that does not. You can see and remove it in Home
