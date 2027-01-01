@@ -29,6 +29,17 @@ HA_PORT=${TEST_HA_PORT:-18123}
 WHISPER_PORT=${TEST_WHISPER_PORT:-11300}
 PIPER_PORT=${TEST_PIPER_PORT:-11200}
 ORCHESTRATOR_PORT=${TEST_ORCHESTRATOR_PORT:-18700}
+# These would otherwise win over the test's own .env, or change what setup.sh
+# does, and could point the test at an orchestrator that is really in use.
+unset ORCHESTRATOR_HOST_IP ORCHESTRATOR_URL USE_ORCHESTRATOR TEST_ROOM
+export ORCHESTRATOR_PORT
+# Where the test's orchestrator listens. Docker Desktop reaches this machine's
+# own address; on Linux a container reaches the host at the bridge's gateway.
+ORCHESTRATOR_HOST=${TEST_ORCHESTRATOR_HOST:-127.0.0.1}
+if [ -z "${TEST_ORCHESTRATOR_HOST:-}" ] && [ "$(uname -s)" = Linux ]; then
+  ORCHESTRATOR_HOST=$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}' 2>/dev/null || true)
+  ORCHESTRATOR_HOST=${ORCHESTRATOR_HOST:-127.0.0.1}
+fi
 # The agent is mounted from the repo, wherever the copy of deploy/ is.
 export JARVIS_COMPONENT_DIR="$here/../homeassistant/custom_components/jarvis"
 
@@ -39,12 +50,21 @@ passed=0
 
 made_alias=no
 orchestrator_pid=
+# Stops the orchestrator this script started, and only that: by its pid.
+# Asked first, then killed, so a stuck one cannot hold up the clean-up.
 stop_orchestrator() {
   [ -n "$orchestrator_pid" ] || return 0
+  local i
   kill "$orchestrator_pid" 2>/dev/null || true
+  for i in $(seq 1 30); do
+    kill -0 "$orchestrator_pid" 2>/dev/null || break
+    sleep 0.5
+  done
+  kill -9 "$orchestrator_pid" 2>/dev/null || true
   wait "$orchestrator_pid" 2>/dev/null || true
   orchestrator_pid=
 }
+listening() { (exec 3<>"/dev/tcp/$1/$2") 2>/dev/null; }
 cleanup() {
   status=$?
   stop_orchestrator
@@ -86,6 +106,11 @@ lacks_secret() { if [[ $out == *"$2"* ]]; then out=""; die "$1"; else ok "$1"; f
 # Runs setup.sh with an account. The password is in its environment only,
 # never among its arguments.
 setup_as() { HA_USERNAME=$1 HA_PASSWORD=$2 ./setup.sh </dev/null; }
+# The same with one more setting, e.g. setup_with USE_ORCHESTRATOR=no user password.
+setup_with() { local setting=$1; shift; ( export "$setting"; setup_as "$@" ); }
+
+listening "$ORCHESTRATOR_HOST" "$ORCHESTRATOR_PORT" \
+  && die "something is already listening on $ORCHESTRATOR_HOST:$ORCHESTRATOR_PORT; the test will not talk to it. Set TEST_ORCHESTRATOR_PORT to a free port."
 
 step "Preparing a copy in $work"
 mkdir -p "$work/homeassistant"
@@ -156,6 +181,7 @@ made_alias=yes
 configure() {
   printf '%s\n' "$password" | docker compose exec -T \
     -e HA_USERNAME="$user" -e HA_PASSWORD_ON_STDIN=1 -e OLLAMA_MODEL="$1" \
+    -e USE_ORCHESTRATOR=no -e ORCHESTRATOR_PORT="$ORCHESTRATOR_PORT" \
     -e PIPER_VOICE="$voice" homeassistant python3 /tmp/configure-ha.py
 }
 expect_ok "configuring with another model succeeds" configure "$alias_model"
@@ -216,14 +242,29 @@ expect_ok "the imported account works" setup_as "$user" "$password"
 step "With the orchestrator running"
 command -v uv >/dev/null 2>&1 || die "uv is not installed; it is needed to run the orchestrator"
 orchestrator_log="$work/orchestrator.log"
+ollama_port=$(grep -E '^OLLAMA_PORT=' .env | cut -d= -f2-)
+# Run from an empty directory with its settings given here, so that it reads
+# neither orchestrator/.env nor orchestrator/tools.toml: the test must not
+# start the tool servers, or use the LLM address, of a real setup.
+( cd "$here/../orchestrator" && uv sync --quiet ) || die "uv could not prepare the orchestrator"
+mkdir -p "$work/orchestrator-run"
 start_orchestrator() {
-  ( cd "$here/../orchestrator" && exec env ORCHESTRATOR_PORT="$ORCHESTRATOR_PORT" \
-      LLM_MODEL="$model" TOOLS_CONFIG= uv run jarvis-orchestrator ) >>"$orchestrator_log" 2>&1 &
+  ( cd "$work/orchestrator-run" && exec env \
+      ORCHESTRATOR_HOST="$ORCHESTRATOR_HOST" ORCHESTRATOR_PORT="$ORCHESTRATOR_PORT" \
+      LLM_BASE_URL="http://127.0.0.1:$ollama_port/v1" LLM_MODEL="$model" LLM_API_KEY= \
+      TOOLS_CONFIG= LOG_LEVEL=info \
+      "$here/../orchestrator/.venv/bin/jarvis-orchestrator" ) >>"$orchestrator_log" 2>&1 &
   orchestrator_pid=$!
+  disown "$orchestrator_pid"  # so the shell does not announce its end
   local i
   for i in $(seq 1 60); do
-    [ "$(curl -s -o /dev/null -m 2 -w '%{http_code}' "http://127.0.0.1:$ORCHESTRATOR_PORT/healthz")" = 200 ] && return 0
     kill -0 "$orchestrator_pid" 2>/dev/null || return 1
+    if [ "$(curl -s -o /dev/null -m 2 -w '%{http_code}' "http://$ORCHESTRATOR_HOST:$ORCHESTRATOR_PORT/healthz")" = 200 ]; then
+      # Still ours: had it failed to take the port, it would have exited.
+      sleep 1
+      kill -0 "$orchestrator_pid" 2>/dev/null && return 0
+      return 1
+    fi
     sleep 1
   done
   return 1
@@ -232,8 +273,8 @@ turns() { grep -c ' turn {' "$orchestrator_log" || true; }
 start_orchestrator && ok "the orchestrator started on port $ORCHESTRATOR_PORT" \
   || { out=$(cat "$orchestrator_log"); die "the orchestrator did not start"; }
 room="Test Kitchen"
-expect_ok "setup succeeds" env TEST_ROOM="$room" HA_USERNAME="$user" HA_PASSWORD="$password" ./setup.sh
-has "setup saw the orchestrator from inside Home Assistant" "the orchestrator answers, so questions will go through it"
+expect_ok "setup succeeds" setup_with TEST_ROOM="$room" "$user" "$password"
+has "setup reached the orchestrator from inside Home Assistant" "something answers at the orchestrator's address"
 has "the Jarvis agent was added" "added the Jarvis agent: 'Jarvis'"
 has "the pipeline was moved to it" "conversation_engine: conversation.jarvis"
 has "the pipeline was updated" "voice pipeline 'Jarvis' updated"
@@ -256,16 +297,30 @@ has "it still answers through the orchestrator" "the answer came through the orc
 
 step "With the orchestrator stopped"
 stop_orchestrator
+listening "$ORCHESTRATOR_HOST" "$ORCHESTRATOR_PORT" && die "the orchestrator is still listening after being stopped"
+ok "the orchestrator is stopped"
 before=$(turns)
-expect_fail "setup fails, because the question gets no answer" setup_as "$user" "$password"
-has "the agent is kept" "the agent is kept as it is"
-has "the failure is the agent's spoken one" "Sorry, I can't reach my brain right now."
-has "and it says to start the orchestrator" "check that it is running"
-expect_ok "USE_ORCHESTRATOR=no goes back to Ollama" env USE_ORCHESTRATOR=no HA_USERNAME="$user" HA_PASSWORD="$password" ./setup.sh
-has "the Jarvis agent is left in place" "it is left alone, unused"
+expect_ok "setup still succeeds" setup_as "$user" "$password"
+has "it says the orchestrator is not answering" "The orchestrator is not answering at http://orchestrator.internal:$ORCHESTRATOR_PORT"
+has "the Jarvis agent is kept" "The Jarvis agent is kept, unused."
 has "the pipeline goes back to the Ollama agent" "voice pipeline 'Jarvis' updated"
 has "and Ollama answers" "the answer came from Ollama directly"
+lacks "no agent is removed" "removed the earlier agent"
+expect_fail "USE_ORCHESTRATOR=yes fails rather than fall back" setup_with USE_ORCHESTRATOR=yes "$user" "$password"
+has "because the orchestrator is not answering" "FAILED: The orchestrator is not answering"
+expect_ok "USE_ORCHESTRATOR=no does not look for it" setup_with USE_ORCHESTRATOR=no "$user" "$password"
+has "the Jarvis agent is left in place" "it is left alone, unused"
+has "nothing is changed" "already exists with these settings"
 [ "$(turns)" -eq "$before" ] && ok "nothing reached the stopped orchestrator" || die "the orchestrator's log grew"
+
+step "With the orchestrator back"
+start_orchestrator && ok "the orchestrator started again" \
+  || { out=$(cat "$orchestrator_log"); die "the orchestrator did not start again"; }
+expect_ok "setup succeeds" setup_as "$user" "$password"
+has "the agent is found, not added again" "the Jarvis agent is already added"
+has "the pipeline goes back to the Jarvis agent" "conversation_engine: conversation.jarvis"
+has "and the answer comes through the orchestrator" "the answer came through the orchestrator"
+lacks "the Ollama agent is kept as the fallback" "removed the earlier agent"
 
 step "Help from another directory"
 expect_ok "move-state.sh --help works from elsewhere" bash -c "cd / && '$work/move-state.sh' --help"

@@ -4,14 +4,23 @@ One request per utterance: the words, the room they came from and a session
 id go out, and the words to say come back.
 """
 
+import hashlib
 import json
 from dataclasses import dataclass
 from typing import Any
 
 import aiohttp
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from yarl import URL
 
-from .const import HEALTH_TIMEOUT_SECONDS, MAX_ANSWER_BYTES, REQUEST_TIMEOUT_SECONDS
+from .const import (
+    HEALTH_TIMEOUT_SECONDS,
+    MAX_ANSWER_BYTES,
+    MAX_SESSION_ID_CHARS,
+    REQUEST_TIMEOUT_SECONDS,
+    SERVICE_NAME,
+)
 
 
 class OrchestratorError(Exception):
@@ -63,6 +72,45 @@ def clean_url(given: str) -> str:
     return str(url).rstrip("/")
 
 
+def new_session(hass: HomeAssistant, *, for_entry: bool) -> aiohttp.ClientSession:
+    """A session of the agent's own, which keeps no cookies. It shares Home
+    Assistant's connections.
+
+    Made while an entry is being set up, Home Assistant lets go of it when
+    the entry is unloaded. Otherwise whoever made it calls close().
+    """
+    return async_create_clientsession(
+        hass, auto_cleanup=for_entry, cookie_jar=aiohttp.DummyCookieJar()
+    )
+
+
+def is_text(value: str) -> bool:
+    """Whether a string can be sent on. Half of a character pair cannot: JSON
+    can carry one, and Home Assistant fails on it further along."""
+    try:
+        value.encode("utf-8")
+    except UnicodeError:
+        return False
+    return True
+
+
+def session_for(conversation_id: str) -> str:
+    """The orchestrator's session for one Home Assistant conversation.
+
+    It is Home Assistant's own id whenever the orchestrator would keep that.
+    An id it would not keep (blank, too long, not text) is swapped for a
+    fixed name made from it, so the conversation still has one session.
+    """
+    if (
+        conversation_id.strip()
+        and len(conversation_id) <= MAX_SESSION_ID_CHARS
+        and is_text(conversation_id)
+    ):
+        return conversation_id
+    digest = hashlib.sha256(conversation_id.encode("utf-8", "surrogatepass")).hexdigest()
+    return f"ha-{digest[:40]}"
+
+
 class JarvisClient:
     def __init__(self, session: aiohttp.ClientSession, url: str) -> None:
         self._session = session
@@ -72,8 +120,17 @@ class JarvisClient:
         """Returns if a Jarvis orchestrator answers at the address. Raises
         OrchestratorError("unreachable") or ("not_jarvis") otherwise."""
         status, answer = await self._request("GET", "/healthz", None, HEALTH_TIMEOUT_SECONDS)
-        if status != 200 or not isinstance(answer, dict) or answer.get("status") != "ok":
+        if (
+            status != 200
+            or not isinstance(answer, dict)
+            or answer.get("status") != "ok"
+            or answer.get("service") != SERVICE_NAME
+        ):
             raise OrchestratorError("not_jarvis", f"HTTP {status}")
+
+    def close(self) -> None:
+        # Home Assistant owns the connections; the session only lets go.
+        self._session.detach()
 
     async def converse(
         self,
@@ -84,6 +141,8 @@ class JarvisClient:
         satellite_id: str | None,
         language: str | None,
     ) -> Answer:
+        if not is_text(text):
+            raise OrchestratorError("invalid_request", "what was said is not text")
         body: dict[str, Any] = {"text": text}
         for name, value in (
             ("session_id", session_id),
@@ -91,7 +150,7 @@ class JarvisClient:
             ("satellite_id", satellite_id),
             ("language", language),
         ):
-            if value:
+            if value and is_text(value):
                 body[name] = value
         status, answer = await self._request("POST", "/v1/converse", body, REQUEST_TIMEOUT_SECONDS)
         if status != 200:
@@ -101,6 +160,8 @@ class JarvisClient:
         reply = answer.get("reply") if isinstance(answer, dict) else None
         if not isinstance(reply, str) or not reply.strip():
             raise OrchestratorError("no_reply", "the answer had no reply in it")
+        if not is_text(reply):
+            raise OrchestratorError("no_reply", "the reply was not text")
         return Answer(
             reply=reply.strip(), continue_listening=answer.get("continue_listening") is True
         )
@@ -117,14 +178,23 @@ class JarvisClient:
                 timeout=aiohttp.ClientTimeout(total=seconds),
                 allow_redirects=False,
             ) as response:
-                raw = await response.content.read(MAX_ANSWER_BYTES + 1)
+                # To the end, or to the limit: one read returns only what
+                # has arrived so far.
+                raw = bytearray()
+                async for piece in response.content.iter_chunked(64 * 1024):
+                    raw += piece
+                    if len(raw) > MAX_ANSWER_BYTES:
+                        break
                 status = response.status
         except TimeoutError as error:
             raise OrchestratorError("timeout", f"no answer within {seconds:g} s") from error
-        except (aiohttp.ClientError, OSError, ValueError) as error:
+        except (aiohttp.ClientError, OSError) as error:
             # The kind of failure only: the text of some of these carries the
-            # address, which the log has no need of twice.
+            # address, or what was sent.
             raise OrchestratorError("unreachable", type(error).__name__) from error
+        except Exception as error:
+            # Anything else, so that nothing but a cancellation leaves here.
+            raise OrchestratorError("failed", type(error).__name__) from None
         if len(raw) > MAX_ANSWER_BYTES:
             raise OrchestratorError("no_reply", "the answer was far too large")
         try:

@@ -28,8 +28,8 @@ Jarvis agent, points the voice pipeline at it and asks a question through it.
 The first run after this integration was added to the repo restarts Home
 Assistant once, to pick up the new mount.
 
-If the orchestrator is not running, `setup.sh` says so and leaves Home
-Assistant asking Ollama directly, as before. Start the orchestrator and run
+If the orchestrator is not running, `setup.sh` says so and has Home
+Assistant ask Ollama directly, as before. Start the orchestrator and run
 `setup.sh` again to switch over. `USE_ORCHESTRATOR=no ./setup.sh` switches
 back; `USE_ORCHESTRATOR=yes` fails rather than fall back.
 
@@ -45,7 +45,9 @@ the orchestrator is on another machine, set `ORCHESTRATOR_HOST_IP` in
    next to Home Assistant's `configuration.yaml`, and restart Home Assistant.
 2. **Settings > Devices & services > Add integration > Jarvis.** Give the
    orchestrator's address as Home Assistant sees it. The form is refused
-   unless a Jarvis orchestrator answers there.
+   unless a Jarvis orchestrator answers there: its `/healthz` must name
+   itself `jarvis-orchestrator`, so that what is said in the house is not
+   sent to whatever else happens to be at the address.
 3. **Settings > Voice assistants**, pick the assistant, and choose **Jarvis**
    as its conversation agent. Leave **Prefer handling commands locally** on.
 4. Open Assist and type a question.
@@ -59,7 +61,7 @@ One `POST /v1/converse` per thing said ([SPEC.md](../SPEC.md), 5.1):
 | Field | Where it comes from |
 |---|---|
 | `text` | What was said or typed |
-| `session_id` | Home Assistant's id for the conversation, so follow-ups reach the same conversation in the orchestrator |
+| `session_id` | Home Assistant's id for the conversation, so follow-ups reach the same conversation in the orchestrator. An id the orchestrator would not keep (blank, or over 128 characters) is replaced by a fixed name made from it |
 | `room` | The name of the area the puck is in: its satellite entity's area, or else its device's. Left out when there is none, as for text typed into Assist in a browser |
 | `satellite_id` | The puck's entity id. Left out when there is none |
 | `language` | The pipeline's language |
@@ -68,7 +70,9 @@ The room is never taken from what was said. The orchestrator fills it into
 tool calls itself.
 
 If the orchestrator asks to keep listening (`continue_listening`), the puck
-reopens its microphone for the answer.
+reopens its microphone for the answer, and Home Assistant gives that answer
+straight to Jarvis without trying its own commands first: it is the answer
+to a question Jarvis asked.
 
 ## Simple commands never get here
 
@@ -82,7 +86,9 @@ says whether Home Assistant answered it itself.
 ## When the orchestrator does not answer
 
 The agent says so aloud, so someone across the room knows it did not work,
-and logs a warning with the reason. Nothing is retried.
+and logs a warning with the kind of failure, never with what was said or
+what came back. Nothing is retried. The same goes for an answer that is not
+usable: not JSON, no reply in it, far too large, or not proper text.
 
 | What happened | What is said |
 |---|---|

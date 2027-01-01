@@ -57,8 +57,8 @@ SETTINGS = {
     "OLLAMA_MODEL": "",
     "ORCHESTRATOR_URL": "",  # defaults to http://orchestrator.internal:$ORCHESTRATOR_PORT
     "ORCHESTRATOR_PORT": "8700",
-    # auto: use the orchestrator if it answers; yes: fail if it does not;
-    # no: Home Assistant asks Ollama directly.
+    # auto: use the orchestrator if it answers, and Ollama directly if not;
+    # yes: fail if it does not answer; no: Home Assistant asks Ollama directly.
     "USE_ORCHESTRATOR": "auto",
     "ASSISTANT_NAME": "Jarvis",
     "ASSISTANT_LANGUAGE": "en",
@@ -402,6 +402,14 @@ async def ensure_ollama(ha):
         (s for s in subentries if s["subentry_type"] == "conversation" and s["title"] == agent_name),
         None,
     )
+    for other in subentries:
+        if (
+            other["subentry_type"] == "conversation"
+            and other["title"].startswith(prefix)
+            and other["title"] != agent_name
+        ):
+            # Removed further on only if it is the one the pipeline was using.
+            log(f"an agent for another model is also there: '{other['title']}'")
     if subentry:
         log(f"conversation agent '{agent_name}' already exists")
     else:
@@ -469,9 +477,8 @@ async def ensure_jarvis(ha):
     """Adds the Jarvis agent, which hands what is said to the orchestrator.
 
     Returns its entity, or None when Home Assistant should ask Ollama itself:
-    USE_ORCHESTRATOR=no, or the orchestrator is not running and the agent was
-    never added. Once added it is kept whether or not the orchestrator is up,
-    since the agent says so aloud when it is not.
+    USE_ORCHESTRATOR=no, or the orchestrator is not answering. An agent that
+    was added earlier is never removed; it is only left unused.
     """
     mode = setting("USE_ORCHESTRATOR").lower()
     if mode not in ("auto", "yes", "no"):
@@ -503,9 +510,12 @@ async def ensure_jarvis(ha):
             log("the orchestrator answers there")
         else:
             problem = reply.get("errors") or reply.get("reason") or reply.get("type")
-            log(f"the orchestrator did not answer at {url} ({problem}); the agent is kept as it is")
+            message = f"The orchestrator is not answering at {url} ({problem}). {start_it}"
             if mode == "yes":
-                raise Failed(f"The orchestrator is not answering at {url}. {start_it}")
+                raise Failed(message)
+            log(message)
+            log("The Jarvis agent is kept, unused. Home Assistant will ask Ollama directly until then.")
+            return None
     else:
         log(f"adding the Jarvis agent, with the orchestrator at {url}")
         flow = await ha.request(
@@ -555,6 +565,8 @@ async def remove_replaced_agent(ha, entry_id, old_entity, new_entity, keep=()):
     prefix = f"{setting('ASSISTANT_NAME')} ("
     registry = await ha.command("config/entity_registry/list")
     old = next((e for e in registry if e["entity_id"] == old_entity), None)
+    if old and old.get("platform") == "jarvis":
+        return  # the pipeline is going back to Ollama; the Jarvis agent stays
     if not old or old.get("config_entry_id") != entry_id or not old.get("config_subentry_id"):
         log(f"the pipeline's earlier agent {old_entity} is not one of ours; left alone")
         return
@@ -712,8 +724,9 @@ async def run_pipeline(ha, pipeline_id, text, limit, device_id=None):
     return result
 
 
-async def ask(ha, pipeline_id, through_orchestrator):
-    """Asks the test question and fails unless the LLM answered it."""
+async def ask(ha, pipeline_id, agent, through_orchestrator):
+    """Asks the test question and fails unless the LLM answered it, through
+    the agent the pipeline was just given."""
     question = setting("TEST_QUESTION")
     limit = int(setting("TEST_TIMEOUT_SECONDS"))
     log(f"question: {question}")
@@ -735,6 +748,11 @@ async def ask(ha, pipeline_id, through_orchestrator):
         raise Failed(f"The assistant answered with an error: {result['answer']}{hint}")
     if not result["answer"]:
         raise Failed("The pipeline finished without an answer.")
+    if result["engine"] != agent:
+        raise Failed(
+            f"The question was handled by {result['engine']}, not by {agent}, "
+            "which the pipeline was just set to use."
+        )
     log(f"answer: {result['answer']}")
     log(f"answered in {result['seconds']:.2f}s")
     if through_orchestrator:
@@ -753,8 +771,10 @@ async def check_local_first(ha, pipeline_id):
     log(f"question: {question}")
     result = await run_pipeline(ha, pipeline_id, question, int(setting("TEST_TIMEOUT_SECONDS")))
     log(f"answer: {result['answer']}")
-    if result["local"]:
+    if result["local"] and not result["error"] and result["answer"]:
         log("Home Assistant answered that itself, before the agent: as it should")
+    elif result["local"]:
+        log("NOTE: Home Assistant took that itself, but answered with an error.")
     else:
         log(
             "NOTE: that went to the agent, not to Home Assistant's own commands. Check "
@@ -826,7 +846,7 @@ async def main():
 
             say("Asking a question through the pipeline")
             await wait_until_ready(ha, conversation)
-            await ask(ha, pipeline_id, through_orchestrator=bool(jarvis))
+            await ask(ha, pipeline_id, conversation, through_orchestrator=bool(jarvis))
 
             say("Checking that Home Assistant still answers simple commands itself")
             await check_local_first(ha, pipeline_id)

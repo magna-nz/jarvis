@@ -159,11 +159,10 @@ async def test_an_answer_that_is_not_an_answer_is_said_aloud_too(hass, jarvis, o
 
 
 async def test_an_orchestrator_that_is_not_running_is_said_aloud(hass, jarvis, orchestrator):
-    from custom_components.jarvis.client import JarvisClient
+    from custom_components.jarvis.client import JarvisClient, new_session
 
     # Point the agent at a port nothing listens on.
-    dead = JarvisClient(jarvis.runtime_data._session, "http://127.0.0.1:9")  # noqa: SLF001
-    jarvis.runtime_data = dead
+    jarvis.runtime_data = JarvisClient(new_session(hass, for_entry=True), "http://127.0.0.1:9")
     result = await say(hass, "hello")
     assert speech(result) == "Sorry, I can't reach my brain right now."
     assert result.response.response_type.value == "error"

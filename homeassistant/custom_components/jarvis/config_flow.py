@@ -4,9 +4,8 @@ from typing import Any
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .client import JarvisClient, OrchestratorError, clean_url
+from .client import JarvisClient, OrchestratorError, clean_url, new_session
 from .const import CONF_URL, DEFAULT_URL, DOMAIN
 
 
@@ -19,10 +18,13 @@ class JarvisConfigFlow(ConfigFlow, domain=DOMAIN):
             url = clean_url(given)
         except ValueError:
             return None, "invalid_url"
+        client = JarvisClient(new_session(self.hass, for_entry=False), url)
         try:
-            await JarvisClient(async_get_clientsession(self.hass), url).healthy()
+            await client.healthy()
         except OrchestratorError as error:
             return None, "not_jarvis" if error.reason == "not_jarvis" else "cannot_connect"
+        finally:
+            client.close()
         return url, None
 
     def _form(self, step: str, given: str, errors: dict[str, str]) -> ConfigFlowResult:
@@ -46,4 +48,8 @@ class JarvisConfigFlow(ConfigFlow, domain=DOMAIN):
         url, problem = await self._check(user_input[CONF_URL])
         if url is None:
             return self._form("reconfigure", user_input[CONF_URL], {"base": problem})
-        return self.async_update_reload_and_abort(entry, data={CONF_URL: url})
+        # Given the address it already has, the agent is left running: a
+        # reload would drop whatever was being said at that moment.
+        return self.async_update_reload_and_abort(
+            entry, data={CONF_URL: url}, reload_even_if_entry_is_unchanged=False
+        )

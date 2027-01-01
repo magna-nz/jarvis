@@ -37,9 +37,17 @@ class FakeOrchestrator:
         self.status = 200
         self.answer: Any = None
         self.raw: bytes | None = None
-        self.health: Any = {"status": "ok", "model": "fake", "tool_servers": {}}
+        self.health: Any = {
+            "status": "ok",
+            "service": "jarvis-orchestrator",
+            "model": "fake",
+            "tool_servers": {},
+        }
         self.health_status = 200
         self.delay = 0.0
+        # Sent one after another with a pause between, in place of `raw`.
+        self.pieces: list[bytes] | None = None
+        self.headers: dict[str, str] = {}
         self.url = ""
 
     async def converse(self, request: web.Request) -> web.Response:
@@ -47,8 +55,16 @@ class FakeOrchestrator:
         self.requests.append(body)
         if self.delay:
             await asyncio.sleep(self.delay)
+        if self.pieces is not None:
+            response = web.StreamResponse(status=self.status, headers=self.headers)
+            await response.prepare(request)
+            for piece in self.pieces:
+                await response.write(piece)
+                await asyncio.sleep(0.05)
+            await response.write_eof()
+            return response
         if self.raw is not None:
-            return web.Response(status=self.status, body=self.raw)
+            return web.Response(status=self.status, body=self.raw, headers=self.headers)
         if self.answer is not None:
             return web.json_response(self.answer, status=self.status)
         return web.json_response(

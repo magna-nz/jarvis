@@ -332,8 +332,10 @@ main() {
   else
     log "  NOT there: /config/custom_components/jarvis has no manifest.json. Home Assistant cannot load the Jarvis agent. JARVIS_COMPONENT_DIR must point at homeassistant/custom_components/jarvis in this repo."
   fi
-  if check_http_from_ha "http://orchestrator.internal:$orchestrator_port/healthz"; then
-    log "the orchestrator answers, so questions will go through it"
+  if [ "${USE_ORCHESTRATOR:-auto}" = no ]; then
+    log "USE_ORCHESTRATOR=no: the orchestrator is not looked for; Home Assistant will ask Ollama directly"
+  elif check_http_from_ha "http://orchestrator.internal:$orchestrator_port/healthz"; then
+    log "something answers at the orchestrator's address; Home Assistant checks that it is the orchestrator before using it"
   else
     log "The orchestrator is not answering at orchestrator.internal:$orchestrator_port."
     log "That is fine for now: Home Assistant will ask Ollama directly. To use the"

@@ -15,7 +15,7 @@ from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import JarvisConfigEntry
-from .client import OrchestratorError, spoken
+from .client import SPOKEN_OTHERWISE, OrchestratorError, session_for, spoken
 from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
@@ -94,7 +94,7 @@ class JarvisConversationEntity(
                 user_input.text,
                 # Home Assistant's id for the conversation is the session:
                 # the orchestrator keeps the history under it.
-                session_id=chat_log.conversation_id,
+                session_id=session_for(chat_log.conversation_id),
                 room=room_of(self.hass, user_input.satellite_id, user_input.device_id),
                 satellite_id=user_input.satellite_id,
                 language=user_input.language,
@@ -103,6 +103,12 @@ class JarvisConversationEntity(
             # Said aloud, so someone across the room knows it did not work.
             _LOGGER.warning("No answer from the Jarvis orchestrator: %s", error)
             said = spoken(error)
+            response.async_set_error(intent.IntentResponseErrorCode.UNKNOWN, said)
+        except Exception as error:  # noqa: BLE001
+            # Whatever it was, Assist gets an answer. The kind only: the text
+            # may hold what was said.
+            _LOGGER.warning("The Jarvis agent failed: %s", type(error).__name__)
+            said = SPOKEN_OTHERWISE
             response.async_set_error(intent.IntentResponseErrorCode.UNKNOWN, said)
         else:
             said = answer.reply

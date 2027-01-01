@@ -108,7 +108,10 @@ again acts again.
 `timings` says where the time went, in milliseconds: `total_ms`, `llm_ms` and
 `tool_ms`. The log has more.
 
-`GET /healthz` says the service is up. It does not call the LLM.
+`GET /healthz` says the service is up, as `{"status": "ok", "service":
+"jarvis-orchestrator", ...}` with the model and the tool servers. It does not
+call the LLM. The Home Assistant agent looks for that `service` before it
+accepts an address.
 
 ## Timings and the log
 

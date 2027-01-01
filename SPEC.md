@@ -140,6 +140,7 @@ five for a one-sentence answer.
 - `session_id` ties follow-up utterances to the same conversation. The orchestrator expires a session after a short idle period.
 - `room` and `satellite_id` come from Home Assistant, never from the LLM. The room is the name of the area the puck is in, as Home Assistant spells it ("Kitchen"): the area of the puck's satellite entity, or else of its device. Text typed into Assist in a browser comes from no device and has no room.
 - The Jarvis agent sends Home Assistant's own conversation id as the `session_id`, so the two agree on what a conversation is.
+- `GET /healthz` answers `{"status": "ok", "service": "jarvis-orchestrator", ...}`. The agent's setup form accepts an address only if that is what answers there.
 - When the orchestrator does not answer, or answers with an error, the agent says a short apology aloud and logs the reason. It does not retry and does not fall back to another agent.
 - `continue_listening` asks the puck to reopen the microphone for an answer to a question Jarvis just asked.
 - A streaming variant of this endpoint is expected later so that speech can start before the full reply exists **(verify)**.

@@ -60,12 +60,15 @@ pipeline's conversation agent. The agent's code is mounted into the container
 from `homeassistant/custom_components/jarvis` in this repo. The log says
 `the answer came through the orchestrator`.
 
-When it is not running, `setup.sh` says so and leaves the pipeline on the
+When it is not running, `setup.sh` says so and puts the pipeline on the
 Ollama agent: Home Assistant asks the model directly and everything else
 works as before. Start the orchestrator and run `setup.sh` again to switch.
-Once the Jarvis agent has been added it stays: if the orchestrator is down
-after that, `setup.sh` fails at the test question, and Jarvis itself
-apologises aloud when asked something.
+A Jarvis agent added by an earlier run is kept, unused, and no agent is
+removed by switching either way.
+
+`setup.sh` only decides this when it runs. If the orchestrator stops while
+the pipeline is on the Jarvis agent, Jarvis apologises aloud when asked
+something, until the orchestrator is back or `setup.sh` is run again.
 
 | | |
 |---|---|
