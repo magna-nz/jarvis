@@ -55,6 +55,17 @@ problem() { log "PROBLEM: $*"; problems+=("$*"); }
 # around the value are dropped, as Compose drops them. A variable of the same
 # name in the shell's environment is not looked at, though Compose would
 # prefer it: keep settings in .env.
+# env_get_or <name> <default>: for settings that may be absent from .env.
+env_get_or() {
+  local value
+  value=$(grep -E "^$1=" .env | tail -n 1 | cut -d= -f2- | tr -d '\r' || true)
+  case "$value" in
+    \"*\") value=${value#\"}; value=${value%\"} ;;
+    \'*\') value=${value#\'}; value=${value%\'} ;;
+  esac
+  printf '%s' "${value:-$2}"
+}
+
 env_get() {
   local value
   value=$(grep -E "^$1=" .env | tail -n 1 | cut -d= -f2- | tr -d '\r')
@@ -199,6 +210,9 @@ main() {
   ollama_ip=$(env_get OLLAMA_HOST_IP)
   ollama_port=$(env_get OLLAMA_PORT)
   ollama_model=$(env_get OLLAMA_MODEL)
+  # Optional, so an .env written before the orchestrator existed still works.
+  orchestrator_port=$(env_get_or ORCHESTRATOR_PORT 8700)
+  orchestrator_ip=$(env_get_or ORCHESTRATOR_HOST_IP host-gateway)
   log "Settings in use:"
   local value
   for key in BIND_ADDRESS HA_IMAGE HA_PORT TZ WHISPER_IMAGE WHISPER_PORT WHISPER_MODEL \
@@ -207,6 +221,8 @@ main() {
     value=$(env_get "$key")
     log "  $key=$value"
   done
+  log "  ORCHESTRATOR_HOST_IP=$orchestrator_ip"
+  log "  ORCHESTRATOR_PORT=$orchestrator_port"
   # Where this machine reaches the published ports. They listen on
   # BIND_ADDRESS; localhost reaches them unless that is one specific address.
   local host=localhost
@@ -308,6 +324,23 @@ main() {
     || problem "Home Assistant cannot reach Whisper at whisper:10300 on the Docker network."
   check_tcp_from_ha piper 10200 \
     || problem "Home Assistant cannot reach Piper at piper:10200 on the Docker network."
+  # Not a problem if it is down: Home Assistant then asks Ollama directly,
+  # as it did before there was an orchestrator.
+  log "the Jarvis agent, as the homeassistant container sees it:"
+  if docker compose exec -T homeassistant test -f /config/custom_components/jarvis/manifest.json; then
+    log "  ok: /config/custom_components/jarvis is there"
+  else
+    log "  NOT there: /config/custom_components/jarvis has no manifest.json. Home Assistant cannot load the Jarvis agent. JARVIS_COMPONENT_DIR must point at homeassistant/custom_components/jarvis in this repo."
+  fi
+  if check_http_from_ha "http://orchestrator.internal:$orchestrator_port/healthz"; then
+    log "the orchestrator answers, so questions will go through it"
+  else
+    log "The orchestrator is not answering at orchestrator.internal:$orchestrator_port."
+    log "That is fine for now: Home Assistant will ask Ollama directly. To use the"
+    log "orchestrator, start it (cd ../orchestrator && uv run jarvis-orchestrator)"
+    log "and run this again. On Linux it must also listen beyond its own machine:"
+    log "ORCHESTRATOR_HOST=0.0.0.0, or the Docker bridge address."
+  fi
 
   if [ "${#problems[@]}" -gt 0 ]; then
     say "Result"
@@ -390,6 +423,9 @@ main() {
     -e "PIPER_VOICE=$piper_voice" \
     -e "OLLAMA_PORT=$ollama_port" \
     -e "OLLAMA_MODEL=$ollama_model" \
+    -e "ORCHESTRATOR_PORT=$orchestrator_port" \
+    -e "USE_ORCHESTRATOR=${USE_ORCHESTRATOR:-auto}" \
+    -e "TEST_ROOM=${TEST_ROOM:-}" \
     homeassistant python3 /tmp/configure-ha.py \
     || fail "Configuring Home Assistant did not finish. The lines above say where it stopped. It is safe to run this again."
 

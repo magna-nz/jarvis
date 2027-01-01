@@ -194,7 +194,9 @@ sequenceDiagram
 
 <h3>What is built</h3>
 <p>The orchestrator is built, in Python with FastAPI: the endpoint, the LLM client, conversations, the prompt and the whole loop above, tools included. It answers a question and keeps the conversation going when the <code>session_id</code> comes back with the next request. A conversation lives in memory and is forgotten after five minutes of silence.</p>
-<p>It can call tools, but no real tool server is connected yet, so in practice it still only talks: the tests give it a small fake one. Connecting Home Assistant's devices is the next step. Home Assistant does not send it requests yet either; for now it is reached directly, as in the example beside this.</p>
+<p>The Jarvis agent is built too. It is a small Home Assistant integration that adds Jarvis as a conversation agent; the setup script adds it and points the voice pipeline at it whenever the orchestrator is running. A question typed into Assist now goes to the orchestrator and comes back. The agent sends the text, Home Assistant's own conversation id, and the name of the area the puck is in; text typed in a browser has no room. If the orchestrator does not answer, the agent says so aloud ("Sorry, I can't reach my brain right now") rather than staying silent.</p>
+<p>Home Assistant still gets the first go at every sentence. "What time is it" and "turn on the kitchen light" are answered by its own commands and never reach the orchestrator; the setup script checks this on every run.</p>
+<p>The orchestrator can call tools, but no real tool server is connected yet, so in practice it still only talks: the tests give it a small fake one. Connecting Home Assistant's devices is the next step.</p>
 <p>A request may make at most five tool calls. After that the tools are withdrawn and the LLM has to answer with what it has. Only the words of a conversation are remembered, not the tool calls in between.</p>
 <p>The prompt asks for replies written for the ear: one or two short sentences, no lists, no markup. The model's reasoning is switched off, because a spoken answer cannot wait for it. On the current model that is the difference between under one second and over five.</p>
 
@@ -206,7 +208,8 @@ sequenceDiagram
 <p>If the LLM cannot be reached or is too slow, the orchestrator answers 503; if the LLM returns an error or nothing usable, 502. A failed turn is not added to the conversation, so the same thing can simply be asked again. One caution: if a tool had already acted before the turn failed, asking again acts again.</p>
 
 <h3>How it is tested</h3>
-<p>Three groups of tests. Unit tests cover each part alone. Integration tests run the real service over real HTTP against a stand-in LLM server, covering follow-ups, expiry, errors, timeouts and several rooms at once. Both run on every pull request. A third group runs the same service against the real model and is run by hand, since it needs one.</p>
+<p>The Jarvis agent has its own tests, which run it inside a real Home Assistant core against a stand-in orchestrator, and the platform's end-to-end test runs the whole path: a real Home Assistant, the agent, a real orchestrator and the real model.</p>
+<p>The orchestrator has three groups of tests. Unit tests cover each part alone. Integration tests run the real service over real HTTP against a stand-in LLM server, covering follow-ups, expiry, errors, timeouts and several rooms at once. Both run on every pull request. A third group runs the same service against the real model and is run by hand, since it needs one.</p>
 
 <h3>Swapping the model</h3>
 <p>The orchestrator talks to the LLM through the OpenAI-compatible API at an address from configuration. Ollama provides that API on both the PC and the Mac, so moving the model is a one-line change, and nothing in the orchestrator may rely on behaviour specific to one server.</p>
@@ -229,7 +232,11 @@ sequenceDiagram
 uv run jarvis-orchestrator
 
 # in another terminal
-uv run jarvis ask "What is the capital of France?"</code></pre></div>
+uv run jarvis ask "What is the capital of France?"
+
+# or through Home Assistant: add the Jarvis agent,
+# then type the question into Assist
+cd ../deploy && ./setup.sh</code></pre></div>
 <div class="codeblock"><div class="cb-head"><span class="cb-title">reply</span><span class="cb-lang">text</span></div><pre><code class="language-text">Paris.
   0.84 s (LLM 0.84 s)</code></pre></div>
 <div class="codeblock"><div class="cb-head"><span class="cb-title">the log line for a request that used a tool</span><span class="cb-lang">json</span></div><pre><code class="language-json">turn {
@@ -500,7 +507,7 @@ OLLAMA_HOST_IP=192.168.1.20</code></pre></div>
 <tr><td><strong>5. Whole house</strong><br><em>Later</em></td><td>More pucks; follow-up without the wake word.</td><td>Each request acts in its own room.</td></tr>
 <tr><td><strong>6. Later</strong><br><em>Not planned</em></td><td>Knowledge tools, memory across conversations, Mac migration, a push-to-talk phone app.</td><td>To be specified.</td></tr>
 </tbody></table></div>
-<p>Slice 1 is in progress: the platform and the orchestrator, with tool calling and per-request timings, are built. Next is the Jarvis agent that connects Home Assistant to the orchestrator, then Home Assistant's own tools. The work behind each slice is tracked in <a href="https://github.com/magna-nz/jarvis/blob/main/FEATURES.md"><code>FEATURES.md</code></a> and the GitHub issues.</p>
+<p>Slice 1 is in progress: the platform, the orchestrator (with tool calling and per-request timings) and the Jarvis agent that connects Home Assistant to it are built, so a typed question is answered through the orchestrator. Next is connecting Home Assistant's own tools, so that a typed request switches a demo light. The work behind each slice is tracked in <a href="https://github.com/magna-nz/jarvis/blob/main/FEATURES.md"><code>FEATURES.md</code></a> and the GitHub issues.</p>
 </div>
 <div class="rail"></div>
 </div>

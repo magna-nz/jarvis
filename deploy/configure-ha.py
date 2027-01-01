@@ -4,8 +4,12 @@ deploy/README.md do by hand:
   - creates the first account, or logs in if one exists
   - adds Whisper and Piper (Wyoming) and Ollama
   - adds an Ollama conversation agent using the model from .env
-  - builds the voice pipeline and makes it the preferred one
+  - adds the Jarvis agent, which sends what is said to the orchestrator,
+    if the orchestrator is running
+  - builds the voice pipeline on the Jarvis agent, or on the Ollama agent if
+    there is no orchestrator, and makes it the preferred one
   - asks a question through the pipeline and prints the answer
+  - checks that Home Assistant still answers simple commands itself
 
 Safe to run again: each step is skipped when it is already done.
 
@@ -51,10 +55,22 @@ SETTINGS = {
     "OLLAMA_URL": "",  # defaults to http://ollama.internal:$OLLAMA_PORT
     "OLLAMA_PORT": "11434",
     "OLLAMA_MODEL": "",
+    "ORCHESTRATOR_URL": "",  # defaults to http://orchestrator.internal:$ORCHESTRATOR_PORT
+    "ORCHESTRATOR_PORT": "8700",
+    # auto: use the orchestrator if it answers; yes: fail if it does not;
+    # no: Home Assistant asks Ollama directly.
+    "USE_ORCHESTRATOR": "auto",
     "ASSISTANT_NAME": "Jarvis",
     "ASSISTANT_LANGUAGE": "en",
     "TEST_QUESTION": "What is the capital of France?",
     "TEST_TIMEOUT_SECONDS": "180",
+    # Something Home Assistant answers itself, to check it still gets the
+    # first go at every sentence. Empty skips the check.
+    "LOCAL_QUESTION": "What time is it?",
+    # For deploy/test-stack.sh only: puts the Jarvis agent's own device in an
+    # area of this name and asks from it, to see the room reach the
+    # orchestrator. It adds an area, so it is never set for a real setup.
+    "TEST_ROOM": "",
 }
 
 # How long Home Assistant may take to answer one websocket message.
@@ -436,14 +452,105 @@ async def ensure_ollama(ha):
     return entity, entry["entry_id"]
 
 
-async def remove_replaced_agent(ha, entry_id, old_entity, new_entity):
+async def jarvis_flow(ha, flow, url):
+    """Submits the address to a Jarvis form. Returns the reply, with the form
+    removed again if it was refused."""
+    reply = await ha.request(
+        "POST", f"/api/config/config_entries/flow/{flow['flow_id']}", json={"url": url}
+    )
+    if reply.get("type") == "form" and reply.get("flow_id"):
+        await ha.request(
+            "DELETE", f"/api/config/config_entries/flow/{reply['flow_id']}", quiet=True
+        )
+    return reply
+
+
+async def ensure_jarvis(ha):
+    """Adds the Jarvis agent, which hands what is said to the orchestrator.
+
+    Returns its entity, or None when Home Assistant should ask Ollama itself:
+    USE_ORCHESTRATOR=no, or the orchestrator is not running and the agent was
+    never added. Once added it is kept whether or not the orchestrator is up,
+    since the agent says so aloud when it is not.
+    """
+    mode = setting("USE_ORCHESTRATOR").lower()
+    if mode not in ("auto", "yes", "no"):
+        raise Failed("USE_ORCHESTRATOR must be auto, yes or no.")
+    url = setting("ORCHESTRATOR_URL") or (
+        f"http://orchestrator.internal:{setting('ORCHESTRATOR_PORT')}"
+    )
+    start_it = (
+        "Start it with: cd orchestrator && uv run jarvis-orchestrator   then run this again."
+    )
+    entries = await ha.request("GET", "/api/config/config_entries/entry")
+    entry = next((e for e in entries if e["domain"] == "jarvis"), None)
+    if mode == "no":
+        if entry:
+            log("the Jarvis agent is added, but USE_ORCHESTRATOR=no: it is left alone, unused")
+        else:
+            log("USE_ORCHESTRATOR=no: the Jarvis agent is not added")
+        return None
+
+    if entry:
+        log(f"the Jarvis agent is already added; making sure it points at {url}")
+        flow = await ha.request(
+            "POST",
+            "/api/config/config_entries/flow",
+            json={"handler": "jarvis", "entry_id": entry["entry_id"]},
+        )
+        reply = await jarvis_flow(ha, flow, url)
+        if reply.get("type") == "abort" and reply.get("reason") == "reconfigure_successful":
+            log("the orchestrator answers there")
+        else:
+            problem = reply.get("errors") or reply.get("reason") or reply.get("type")
+            log(f"the orchestrator did not answer at {url} ({problem}); the agent is kept as it is")
+            if mode == "yes":
+                raise Failed(f"The orchestrator is not answering at {url}. {start_it}")
+    else:
+        log(f"adding the Jarvis agent, with the orchestrator at {url}")
+        flow = await ha.request(
+            "POST",
+            "/api/config/config_entries/flow",
+            json={"handler": "jarvis", "show_advanced_options": False},
+            missing_ok=True,
+        )
+        if flow is None:
+            message = (
+                "Home Assistant does not have the Jarvis agent. It is loaded from "
+                "/config/custom_components/jarvis when Home Assistant starts: check that "
+                "compose.yaml mounts it, then restart Home Assistant."
+            )
+            if mode == "yes":
+                raise Failed(message)
+            log(message)
+            log("Home Assistant will ask Ollama directly.")
+            return None
+        reply = await jarvis_flow(ha, flow, url)
+        if reply.get("type") != "create_entry":
+            problem = reply.get("errors") or reply.get("reason") or reply.get("type")
+            message = f"The orchestrator is not answering at {url} ({problem}). {start_it}"
+            if mode == "yes":
+                raise Failed(message)
+            log(message)
+            log("Home Assistant will ask Ollama directly until then.")
+            return None
+        log(f"added the Jarvis agent: '{reply['title']}'")
+
+    entity = await registry_entity(ha, "conversation", "jarvis", wait=30)
+    if not entity:
+        raise Failed("The Jarvis agent was added but has no entity.")
+    log(f"conversation agent: {entity}")
+    return entity
+
+
+async def remove_replaced_agent(ha, entry_id, old_entity, new_entity, keep=()):
     """Removes the agent the pipeline used before, if this script made it.
 
     Only that one agent is considered: it must be the one the pipeline was
     pointing at, belong to this Ollama entry and carry this script's name
     pattern. Any other agent, whatever it is called, is left alone.
     """
-    if not old_entity or old_entity == new_entity:
+    if not old_entity or old_entity == new_entity or old_entity in keep:
         return
     prefix = f"{setting('ASSISTANT_NAME')} ("
     registry = await ha.command("config/entity_registry/list")
@@ -542,26 +649,27 @@ async def wait_until_ready(ha, entity):
         await asyncio.sleep(1)
 
 
-async def ask(ha, pipeline_id):
-    """Sends typed text through the pipeline, as the Assist box does."""
-    question = setting("TEST_QUESTION")
-    limit = int(setting("TEST_TIMEOUT_SECONDS"))
-    log(f"question: {question}")
-    log(f"(the first answer waits for Ollama to load the model; limit {limit}s)")
+async def run_pipeline(ha, pipeline_id, text, limit, device_id=None):
+    """Sends typed text through the pipeline, as the Assist box does.
+
+    Returns what happened: the answer, which agent handled it, whether Home
+    Assistant answered it itself, and whether the answer was an error.
+    """
     ha.ws_id += 1
     run_id = ha.ws_id
     started = time.monotonic()
-    await ha.ws.send_json(
-        {
-            "id": run_id,
-            "type": "assist_pipeline/run",
-            "start_stage": "intent",
-            "end_stage": "intent",
-            "input": {"text": question},
-            "pipeline": pipeline_id,
-        }
-    )
-    answer = None
+    message = {
+        "id": run_id,
+        "type": "assist_pipeline/run",
+        "start_stage": "intent",
+        "end_stage": "intent",
+        "input": {"text": text},
+        "pipeline": pipeline_id,
+    }
+    if device_id:
+        message["device_id"] = device_id
+    await ha.ws.send_json(message)
+    result = {"answer": None, "engine": None, "local": False, "error": False}
     progress = 0
     try:
         # One limit for the whole question. Nothing arrives while Ollama loads
@@ -585,19 +693,13 @@ async def ask(ha, pipeline_id):
                     continue
                 log(f"pipeline event '{event['type']}' at {took:.2f}s")
                 if event["type"] == "intent-start":
-                    log(f"  handled by: {event['data'].get('engine')}")
+                    result["engine"] = event["data"].get("engine")
+                    log(f"  handled by: {result['engine']}")
                 elif event["type"] == "intent-end":
-                    if event["data"].get("processed_locally"):
-                        raise Failed(
-                            "Home Assistant answered the test question itself, so the LLM "
-                            "was not tested. Set TEST_QUESTION to something only the LLM "
-                            "can answer."
-                        )
-                    output = event["data"]["intent_output"]
-                    response = output["response"]
-                    answer = response.get("speech", {}).get("plain", {}).get("speech")
-                    if response.get("response_type") == "error":
-                        raise Failed(f"The assistant answered with an error: {answer}")
+                    result["local"] = bool(event["data"].get("processed_locally"))
+                    response = event["data"]["intent_output"]["response"]
+                    result["answer"] = response.get("speech", {}).get("plain", {}).get("speech")
+                    result["error"] = response.get("response_type") == "error"
                 elif event["type"] == "error":
                     raise Failed(f"The pipeline failed: {event['data']}")
                 elif event["type"] == "run-end":
@@ -606,10 +708,83 @@ async def ask(ha, pipeline_id):
         raise Failed(
             f"No answer within {limit}s. Check that Ollama is running and can load the model."
         ) from None
-    if not answer:
+    result["seconds"] = time.monotonic() - started
+    return result
+
+
+async def ask(ha, pipeline_id, through_orchestrator):
+    """Asks the test question and fails unless the LLM answered it."""
+    question = setting("TEST_QUESTION")
+    limit = int(setting("TEST_TIMEOUT_SECONDS"))
+    log(f"question: {question}")
+    log(f"(the first answer waits for Ollama to load the model; limit {limit}s)")
+    result = await run_pipeline(ha, pipeline_id, question, limit)
+    if result["local"]:
+        raise Failed(
+            "Home Assistant answered the test question itself, so the LLM "
+            "was not tested. Set TEST_QUESTION to something only the LLM "
+            "can answer."
+        )
+    if result["error"]:
+        hint = ""
+        if through_orchestrator:
+            hint = (
+                " The question went to the orchestrator: check that it is running "
+                "(cd orchestrator && uv run jarvis-orchestrator) and read its log."
+            )
+        raise Failed(f"The assistant answered with an error: {result['answer']}{hint}")
+    if not result["answer"]:
         raise Failed("The pipeline finished without an answer.")
-    log(f"answer: {answer}")
-    log(f"answered in {time.monotonic() - started:.2f}s")
+    log(f"answer: {result['answer']}")
+    log(f"answered in {result['seconds']:.2f}s")
+    if through_orchestrator:
+        log("the answer came through the orchestrator")
+    else:
+        log("the answer came from Ollama directly, not through the orchestrator")
+
+
+async def check_local_first(ha, pipeline_id):
+    """Home Assistant gets the first go at every sentence, and only what it
+    cannot handle goes on to the agent. Says which happened; never fails the
+    setup, since what Home Assistant answers itself varies by version."""
+    question = setting("LOCAL_QUESTION")
+    if not question:
+        return
+    log(f"question: {question}")
+    result = await run_pipeline(ha, pipeline_id, question, int(setting("TEST_TIMEOUT_SECONDS")))
+    log(f"answer: {result['answer']}")
+    if result["local"]:
+        log("Home Assistant answered that itself, before the agent: as it should")
+    else:
+        log(
+            "NOTE: that went to the agent, not to Home Assistant's own commands. Check "
+            "'Prefer handling commands locally' on the assistant in Settings > Voice assistants."
+        )
+
+
+async def check_room(ha, pipeline_id, agent):
+    """For test-stack.sh: asks from a device that is in an area, so the room
+    can be seen arriving in the orchestrator's log."""
+    room = setting("TEST_ROOM")
+    if not room:
+        return
+    registry = await ha.command("config/entity_registry/list")
+    device_id = next((e["device_id"] for e in registry if e["entity_id"] == agent), None)
+    if not device_id:
+        raise Failed(f"{agent} has no device to ask from.")
+    areas = await ha.command("config/area_registry/list")
+    area = next((a for a in areas if a["name"] == room), None)
+    if area is None:
+        area = await ha.command("config/area_registry/create", name=room)
+        log(f"area '{room}' created")
+    await ha.command("config/device_registry/update", device_id=device_id, area_id=area["area_id"])
+    log(f"asking from a device in '{room}'")
+    result = await run_pipeline(
+        ha, pipeline_id, setting("TEST_QUESTION"), int(setting("TEST_TIMEOUT_SECONDS")), device_id
+    )
+    if result["error"] or not result["answer"]:
+        raise Failed(f"The question from '{room}' was not answered: {result['answer']}")
+    log(f"answer from '{room}': {result['answer']}")
 
 
 async def main():
@@ -635,13 +810,28 @@ async def main():
             say("The LLM: Ollama")
             conversation, ollama_entry = await ensure_ollama(ha)
 
+            say("The Jarvis agent and the orchestrator")
+            ollama_agent = conversation
+            jarvis = await ensure_jarvis(ha)
+            if jarvis:
+                conversation = jarvis
+
             say(f"Voice pipeline '{setting('ASSISTANT_NAME')}'")
             pipeline_id, previous_agent = await ensure_pipeline(ha, conversation, stt, tts)
-            await remove_replaced_agent(ha, ollama_entry, previous_agent, conversation)
+            # The Ollama agent is kept when the pipeline moves to Jarvis: it
+            # is what the pipeline falls back to without an orchestrator.
+            await remove_replaced_agent(
+                ha, ollama_entry, previous_agent, conversation, keep=(ollama_agent,)
+            )
 
             say("Asking a question through the pipeline")
             await wait_until_ready(ha, conversation)
-            await ask(ha, pipeline_id)
+            await ask(ha, pipeline_id, through_orchestrator=bool(jarvis))
+
+            say("Checking that Home Assistant still answers simple commands itself")
+            await check_local_first(ha, pipeline_id)
+            if jarvis:
+                await check_room(ha, pipeline_id, jarvis)
         finally:
             if ha.ws is not None:
                 await ha.ws.close()

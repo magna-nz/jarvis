@@ -34,6 +34,8 @@ cd deploy && ./setup.sh
 "PC" is where each part is headed. Until that machine is set up, all of it
 runs on the development Mac.
 
-The orchestrator and the tool servers are the code this repo holds; the
-orchestrator is in [orchestrator/](orchestrator/README.md). The rest is
-existing open-source software, configured.
+The orchestrator, the tool servers and the small agent that connects Home
+Assistant to the orchestrator are the code this repo holds: the orchestrator
+is in [orchestrator/](orchestrator/README.md) and the agent in
+[homeassistant/](homeassistant/README.md). The rest is existing open-source
+software, configured by [deploy/](deploy/README.md).

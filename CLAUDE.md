@@ -79,6 +79,26 @@ uv run ruff check . && uv run ruff format --check .
 - A change to the prompt is measured, not guessed: run the affected live test
   many times before and after.
 
+### Home Assistant agent
+
+The Jarvis agent is a Home Assistant integration in
+`homeassistant/custom_components/jarvis`, with its own `uv` project;
+[homeassistant/README.md](homeassistant/README.md) has the detail.
+
+```bash
+cd homeassistant
+uv run pytest                   # inside a real Home Assistant core; needs Python 3.14, which uv fetches
+uv run ruff check . && uv run ruff format --check .
+```
+
+- Every change to the agent comes with a test in `homeassistant/tests`. Both
+  commands must pass before a pull request; the `Tests` workflow runs them.
+- The tests run against the Home Assistant release the test harness is pinned
+  to. `deploy/test-stack.sh` is what runs the agent in the image actually
+  used, so run it after any change to the agent too.
+- The agent stays thin: it carries words and the room to the orchestrator and
+  back. Behaviour belongs in the orchestrator.
+
 ### Platform
 
 The platform is in `deploy/`; [deploy/README.md](deploy/README.md) has the
@@ -97,7 +117,8 @@ docker compose ps               # what is running
   terminal it needs `HA_USERNAME` and `HA_PASSWORD`, or `SKIP_CONFIGURE=1`;
   otherwise it fails.
 - Run `./test-stack.sh` after any change to `setup.sh`, `configure-ha.py`,
-  `move-state.sh` or `compose.yaml`. It runs a second stack as the Compose
+  `move-state.sh`, `compose.yaml` or the Home Assistant agent. It also starts
+  a real orchestrator on its own port, so it needs `uv`. It runs a second stack as the Compose
   project `jarvis-test` on its own ports and removes it afterwards. It needs
   Docker and Ollama running and takes a few minutes.
 - Never run `docker compose down -v` in `deploy/` to clean up after a test:
