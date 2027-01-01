@@ -158,13 +158,15 @@ expect_fail "setup fails" setup_as "$user" wrong
 has "it says the login was refused" "refused the login"
 
 step "Export"
+mkdir -p homeassistant/nested && echo "kept: true" >homeassistant/nested/configuration.yaml
 expect_ok "export succeeds" ./move-state.sh export test-state.tar.gz
 [ "$(docker compose ps -q --status running homeassistant)" ] && ok "Home Assistant was started again" \
   || die "Home Assistant was left stopped after export"
 out=$(tar -tzf test-state.tar.gz)
 has "the archive has the state" "./.storage/auth"
 lacks "the archive has no logs" "home-assistant.log"
-lacks "the archive has no configuration.yaml" "configuration.yaml"
+lacks "the archive has no top-level configuration.yaml" "./configuration.yaml"
+has "a file of that name deeper down is kept" "./nested/configuration.yaml"
 expect_fail "export refuses to overwrite an archive" ./move-state.sh export test-state.tar.gz
 
 step "Import over an existing account"

@@ -9,8 +9,8 @@
 # the database. Git ignores all of it, so this is the way to carry it across.
 #
 # The archive contains your password hash and login tokens. Do not commit it
-# or leave it anywhere shared. Git ignores the default name,
-# jarvis-ha-state-*.tar.gz; a name you choose yourself is yours to keep out.
+# or leave it anywhere shared. Git ignores any .tar.gz or .tgz in deploy/; an
+# archive with another name or in another place is yours to keep out.
 #
 # Not included: logs; configuration.yaml, which comes from git; and .env,
 # which differs between machines.
@@ -67,15 +67,25 @@ ha_is_running() {
 }
 
 # Packs the state directory into $1. Home Assistant must be stopped.
+# Left out, at the top level only: configuration.yaml (it comes from git), the
+# logs and the lock file. The top-level entries are listed by name rather than
+# filtered with tar's --exclude, which BSD and GNU tar match differently: BSD
+# tar would also drop files of those names deeper down.
 pack() {
-  local archive=$1
+  local archive=$1 item name
+  local items=()
   [ ! -e "$archive" ] || fail "$archive already exists. Choose another name."
+  for item in "$STATE_DIR"/* "$STATE_DIR"/.[!.]* "$STATE_DIR"/..?*; do
+    [ -e "$item" ] || [ -L "$item" ] || continue
+    name=$(basename "$item")
+    case "$name" in
+      configuration.yaml|home-assistant.log*|.ha_run.lock) continue ;;
+    esac
+    items+=("./$name")
+  done
+  [ "${#items[@]}" -gt 0 ] || fail "There is nothing in $STATE_DIR/ to pack."
   # COPYFILE_DISABLE stops macOS tar adding "._" files other systems trip over.
-  if ! COPYFILE_DISABLE=1 tar -czf "$archive" -C "$STATE_DIR" \
-      --exclude './configuration.yaml' \
-      --exclude './home-assistant.log*' \
-      --exclude './.ha_run.lock' \
-      .; then
+  if ! COPYFILE_DISABLE=1 tar -czf "$archive" -C "$STATE_DIR" "${items[@]}"; then
     rm -f "$archive"
     fail "Could not pack $STATE_DIR/ into $archive. Nothing was changed."
   fi
@@ -122,9 +132,15 @@ move_contents() {
 # Runs when an import ends, however it ends.
 finish_import() {
   rm -rf "$incoming"
-  # Only empty if the swap finished or was undone; never delete files here.
-  [ -z "$outgoing" ] || rmdir "$outgoing" 2>/dev/null || \
-    echo "The previous files are still in deploy/${outgoing#./}; move them back into $STATE_DIR/ by hand." >&2
+  # Empty unless something went wrong after the previous files were moved
+  # aside. Files are never deleted here.
+  if [ -n "$outgoing" ] && ! rmdir "$outgoing" 2>/dev/null; then
+    if [ "$swapped" = yes ]; then
+      echo "The imported state is in place. The state it replaced is kept in deploy/${outgoing#./}; delete that directory once Home Assistant runs." >&2
+    else
+      echo "Some of the previous files are still in deploy/${outgoing#./}. Move them back into $STATE_DIR/ by hand before starting Home Assistant." >&2
+    fi
+  fi
   if [ "$restart_on_exit" = yes ]; then
     echo "Starting Home Assistant again..."
     docker compose start homeassistant || true
@@ -153,6 +169,7 @@ do_import() {
   # until the archive has unpacked in full and looks like Home Assistant state.
   incoming=$(mktemp -d ./ha-incoming.XXXXXX)
   outgoing=""
+  swapped=no
   restart_on_exit=no
   trap finish_import EXIT
   echo "Unpacking $archive to check it..."
@@ -211,6 +228,8 @@ do_import() {
     move_contents "$outgoing" "$STATE_DIR" || true
     fail "Could not move the unpacked files into $STATE_DIR/. The previous files were put back and nothing was changed."
   fi
+
+  swapped=yes
 
   echo "Starting the stack..."
   docker compose up -d \

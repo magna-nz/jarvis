@@ -120,16 +120,16 @@ class HomeAssistant:
         except (aiohttp.ClientError, TimeoutError) as error:
             raise Failed(f"{method} {path} failed: {type(error).__name__}: {error}") from error
 
-    async def receive(self):
+    async def receive(self, limit=WS_SECONDS):
         """The next websocket message, or a failure if none comes in time."""
         try:
             # The outer limit bounds the whole wait; the inner one alone is
             # restarted by Home Assistant's keep-alive pings.
-            async with asyncio.timeout(WS_SECONDS):
-                return await self.ws.receive_json(timeout=WS_SECONDS)
+            async with asyncio.timeout(limit):
+                return await self.ws.receive_json(timeout=limit)
         except TimeoutError:
             raise Failed(
-                f"Home Assistant sent nothing on the websocket for {WS_SECONDS}s."
+                f"Home Assistant sent nothing on the websocket for {limit:.0f}s."
             ) from None
         except (TypeError, ValueError, aiohttp.ClientError) as error:
             raise Failed(f"The websocket connection was lost: {error}") from error
@@ -423,7 +423,9 @@ async def ensure_ollama(ha):
         subentries = await ha.command(
             "config_entries/subentries/list", entry_id=entry["entry_id"]
         )
-        subentry = next(s for s in subentries if s["title"] == agent_name)
+        subentry = next((s for s in subentries if s["title"] == agent_name), None)
+        if subentry is None:
+            raise Failed(f"The agent '{agent_name}' was added but Home Assistant does not list it.")
 
     entity = await registry_entity(
         ha, "conversation", "ollama", subentry_id=subentry["subentry_id"], wait=30
@@ -562,9 +564,11 @@ async def ask(ha, pipeline_id):
     answer = None
     progress = 0
     try:
+        # One limit for the whole question. Nothing arrives while Ollama loads
+        # the model, so each wait is given all the time that is left.
         async with asyncio.timeout(limit):
             while True:
-                reply = await ha.receive()
+                reply = await ha.receive(limit)
                 if reply.get("id") != run_id:
                     continue
                 if reply.get("type") == "result" and not reply.get("success"):

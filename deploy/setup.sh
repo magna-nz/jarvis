@@ -19,11 +19,6 @@
 # took, so a blocked route (a firewall, a VLAN rule) shows up by name.
 
 set -euo pipefail
-cd "$(dirname "$0")"
-
-# Git Bash on Windows rewrites arguments that look like Unix paths before
-# Docker sees them, which breaks paths inside containers. These turn that off.
-export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
 
 # The account, if given in the environment. The password is copied into a
 # variable that is not exported and removed from the environment before
@@ -32,6 +27,12 @@ export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
 ha_username=${HA_USERNAME:-}
 ha_password=${HA_PASSWORD:-}
 unset HA_PASSWORD
+
+cd "$(dirname "$0")"
+
+# Git Bash on Windows rewrites arguments that look like Unix paths before
+# Docker sees them, which breaks paths inside containers. These turn that off.
+export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
 
 LOG_FILE=${LOG_FILE:-setup.log}
 # How long to wait for the first start, which downloads the Whisper model and
