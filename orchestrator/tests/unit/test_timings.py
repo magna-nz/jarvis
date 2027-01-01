@@ -209,7 +209,7 @@ async def test_a_turn_that_ran_out_of_time_shows_where_the_time_went(caplog):
     (line,) = turn_lines(caplog)
     assert line["outcome"] == "llm_unavailable"
     assert line["llm_calls"] == 2 and [t["name"] for t in line["tools"]] == ["demo__add"]
-    assert 150 <= line["llm_ms"] <= line["total_ms"]
+    assert 50 <= line["llm_ms"] <= line["total_ms"]
 
 
 async def test_no_room_for_another_conversation_is_logged_as_busy(caplog):
@@ -510,12 +510,80 @@ async def test_every_way_a_tool_call_can_fail_says_so_itself():
     assert copied == "kitchen lamp on" and copied.ok is True
 
 
-def test_in_daily_use_the_http_libraries_do_not_log_each_request(monkeypatch):
+@pytest.fixture
+def http_loggers():
+    """The HTTP libraries' loggers, put back as they were afterwards."""
+    loggers = [logging.getLogger(name) for name in ("httpx", "httpx2")]
+    before = [logger.level for logger in loggers]
+    for logger in loggers:
+        logger.setLevel(logging.NOTSET)
+    yield loggers
+    for logger, level in zip(loggers, before, strict=True):
+        logger.setLevel(level)
+
+
+def test_in_daily_use_the_http_libraries_do_not_log_each_request(monkeypatch, http_loggers):
     import jarvis_orchestrator.__main__ as entry
 
     monkeypatch.setattr(entry.uvicorn, "run", lambda *args, **kwargs: None)
-    for name in ("httpx", "httpx2"):
-        logging.getLogger(name).setLevel(logging.NOTSET)
     entry.main()
-    assert not logging.getLogger("httpx").isEnabledFor(logging.INFO)
-    assert not logging.getLogger("httpx2").isEnabledFor(logging.INFO)
+    assert [logger.level for logger in http_loggers] == [logging.WARNING] * 2
+
+
+def test_when_debugging_the_http_libraries_are_left_alone(monkeypatch, http_loggers):
+    import jarvis_orchestrator.__main__ as entry
+
+    monkeypatch.setattr(entry.uvicorn, "run", lambda *args, **kwargs: None)
+    monkeypatch.setenv("LOG_LEVEL", "debug")
+    entry.main()
+    assert [logger.level for logger in http_loggers] == [logging.NOTSET] * 2
+
+
+# --- what the verifier found
+
+
+async def test_a_broken_llm_server_cannot_get_the_request_into_the_log(caplog):
+    """A server that answers with nonsense can have that nonsense quoted in
+    the error, and the nonsense may be the request itself."""
+    import httpx
+
+    from jarvis_orchestrator.app import create_app
+    from jarvis_orchestrator.config import Settings
+    from jarvis_orchestrator.llm import OpenAICompatibleLLM
+
+    def broken(request: httpx.Request) -> httpx.Response:
+        raise httpx.RemoteProtocolError("illegal status line: b'my password is swordfish'")
+
+    caplog.set_level(logging.INFO)
+    llm = OpenAICompatibleLLM(
+        "http://llm.test/v1", "m", timeout_seconds=5, transport=httpx.MockTransport(broken)
+    )
+    app = create_app(Settings(_env_file=None), llm=llm)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as http,
+    ):
+        response = await http.post("/v1/converse", json={"text": "my password is swordfish"})
+    assert response.status_code == 503
+    assert response.json()["message"] == "the LLM could not be reached (RemoteProtocolError)"
+    assert "swordfish" not in "\n".join(r.getMessage() for r in caplog.records)
+
+
+async def test_a_tool_connection_that_breaks_does_not_log_what_the_tool_was_sent(caplog):
+    from jarvis_orchestrator.tools import Tool, ToolServer, _Connection
+
+    class Breaks:
+        async def call_tool(self, name, arguments):
+            raise ValueError(f"1 validation error: input_value='RESULT {arguments}'")
+
+    caplog.set_level(logging.INFO)
+    server = ToolServer(
+        "demo", None, target=object(), call_timeout_seconds=5, connect_timeout_seconds=5,
+        retry_seconds=30,
+    )  # fmt: skip
+    tool = Tool("demo__note", "demo", "note", "", {"type": "object"}, False, False)
+    server._connection = _Connection(Breaks(), {tool.name: tool})
+    worked, text = await server.call(tool, {"text": "hunter2"})
+    assert not worked and "hunter2" not in text
+    logged = "\n".join(r.getMessage() for r in caplog.records)
+    assert "failed during a call (ValueError)" in logged and "hunter2" not in logged

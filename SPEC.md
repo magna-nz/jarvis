@@ -241,7 +241,7 @@ are targets to measure against, not measurements.
 | Text-to-speech, to first audio | 0.2 s |
 
 Every turn is logged with per-stage timings from the first day, so regressions
-are visible. The orchestrator writes one line per request, as JSON: the
+are visible. The orchestrator writes one line per request it takes on, as JSON: the
 outcome, the total, the time spent waiting for an earlier request in the same
 conversation, the time in the LLM and how many times it was asked, and each
 tool call with its name, its time and whether it worked. A failed request is

@@ -373,3 +373,38 @@ def test_the_real_command_ends_quietly_when_nobody_is_reading(tmp_path):
         errors = process.stderr.read().decode()
     assert process.wait(timeout=20) == 1
     assert "Traceback" not in errors and "Exception ignored" not in errors
+
+
+# --- what the verifier found
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [["ask", "--timeout", "1e300", "hi"], ["ask", "--url", "http://@127.0.0.1:8700", "hi"]],
+)
+def test_two_more_options_that_cannot_be_right(argv):
+    run = Run()
+    assert run(*argv) == 2 and run.sent == []
+
+
+def test_text_that_cannot_be_sent_as_text_is_not_blamed_on_the_orchestrator():
+    run = Run()
+    assert run("ask", "caf\udce9") == 1  # how a stray byte in the arguments arrives
+    assert "not valid text" in run.err.getvalue()
+    assert "cannot reach" not in run.err.getvalue()
+
+
+def test_a_path_in_the_address_is_kept_without_a_slash_on_the_end():
+    seen = []
+
+    def client(**options):
+        def handle(request):
+            seen.append(str(request.url))
+            return ok()
+
+        return httpx.Client(transport=httpx.MockTransport(handle), base_url=options["base_url"])
+
+    run = Run()
+    assert cli.main(["ask", "--url", "http://host/jarvis", "hi"], stdout=run.out,
+                    stderr=run.err, client=client) == 0  # fmt: skip
+    assert seen == ["http://host/jarvis/v1/converse"]

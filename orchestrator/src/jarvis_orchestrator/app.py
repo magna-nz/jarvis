@@ -200,6 +200,8 @@ def create_app(
             return _error(503, "busy", "too many conversations are in progress; try again")
         except LLMUnavailable as error:
             log.warning("LLM unavailable: %s", error)
+            if error.detail:
+                log.debug("the failure was: %s", error.detail)
             return _error(503, "llm_unavailable", str(error))
         except LLMError as error:
             log.warning("LLM failed: %s", error)

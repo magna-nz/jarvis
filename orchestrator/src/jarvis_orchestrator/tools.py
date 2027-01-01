@@ -585,7 +585,10 @@ class ToolServer:
         Only if it is still the current one. A call that was left running on
         an old connection must not take its replacement down with it.
         """
-        log.warning("tool server %s failed during a call: %s", self.name, _one_line(error))
+        # The kind of failure only: the text of some of these quotes the
+        # tool's arguments or what it returned.
+        log.warning("tool server %s failed during a call (%s)", self.name, type(error).__name__)
+        log.debug("tool server %s: the failure was: %s", self.name, _one_line(error))
         if self._connection is connection:
             self._connection = None
             self._broken.set()

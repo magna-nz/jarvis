@@ -152,7 +152,11 @@ class OpenAICompatibleLLM:
             timed_out = isinstance(error, TimeoutError | httpx.TimeoutException)
             if timed_out or loop.time() >= deadline:
                 raise self._too_slow() from error
-            raise LLMUnavailable(f"the LLM could not be reached: {error}") from error
+            # The kind of failure only. The text of some of these quotes what
+            # the server sent, and a broken server can send the request back.
+            raise LLMUnavailable(
+                f"the LLM could not be reached ({type(error).__name__})", detail=str(error)[:200]
+            ) from error
 
         if status != 200:
             detail = " ".join(raw[:400].decode("utf-8", "replace").split())[:200]

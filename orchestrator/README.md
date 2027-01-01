@@ -59,7 +59,8 @@ uv run jarvis ask
 
 The last one, with no text, is a conversation: type a line, read the answer,
 type the next. Every line is in the same session, so a follow-up is
-understood. An empty line or Ctrl-D ends it. Lines piped in work the same way.
+understood. An empty line or Ctrl-D ends it. Lines piped in work the same
+way, except that a blank line is skipped rather than ending it.
 
 | Option | |
 |---|---|
@@ -111,8 +112,10 @@ again acts again.
 
 ## Timings and the log
 
-Every request writes one line, whatever became of it: the word `turn`, then
-JSON.
+Every request that is taken on writes one line, whatever became of it: the
+word `turn`, then JSON. A request refused as not valid (422) never starts a
+turn and writes none, and `LOG_LEVEL=warning` or `error` switches the line
+off.
 
 ```text
 2027-01-02 21:14:03,512 INFO jarvis_orchestrator.turns turn {"outcome": "ok", "session": "803b…", "room": "kitchen", "total_ms": 1870, "wait_ms": 0, "llm_ms": 1862, "llm_calls": 2, "tool_ms": 7, "tools": [{"name": "demo__set_lamp", "ms": 7, "ok": true}], "text_chars": 16, "reply_chars": 15, "exchanges": 1}
@@ -120,7 +123,7 @@ JSON.
 
 | Field | |
 |---|---|
-| `outcome` | `ok`, `llm_unavailable`, `llm_failed`, `busy`, `cancelled` (the caller went away) or `error` |
+| `outcome` | `ok`, `llm_unavailable`, `llm_failed`, `busy`, `cancelled` (the service was stopping) or `error` |
 | `total_ms` | The whole request |
 | `wait_ms` | Waiting for an earlier request in the same conversation to finish |
 | `llm_ms`, `llm_calls` | Time in the LLM, and how many times it was asked |
@@ -132,7 +135,9 @@ JSON.
 What was said and what was answered are never in the log, only their lengths.
 A failed request is logged too, with the time it had spent. When the LLM
 server refuses a request, what it said is left out as well, because it can
-quote the request back; `LOG_LEVEL=debug` shows it, and is for debugging only.
+quote the request back. The same goes for the detail of a connection that
+broke, to the LLM or to a tool server: the log names the kind of failure
+only. `LOG_LEVEL=debug` shows the rest, and is for debugging only.
 The HTTP libraries' own line for every request to the LLM and to tool servers
 is switched off too, unless `LOG_LEVEL=debug`.
 
@@ -156,6 +161,7 @@ Environment variables, or a `.env` file in this directory (copy
 | `LLM_BASE_URL` | `http://localhost:11434/v1` | Any OpenAI-compatible endpoint |
 | `LLM_MODEL` | `qwen3:8b` | Provisional; issue #7 picks the real one |
 | `LLM_API_KEY` | empty | Sent as a bearer token if set |
+| `LOG_LEVEL` | `info` | `debug`, `info`, `warning` or `error` |
 | `LLM_TIMEOUT_SECONDS` | `60` | |
 | `LLM_REASONING_EFFORT` | `none` | See below |
 | `SESSION_IDLE_SECONDS` | `300` | |
@@ -240,7 +246,6 @@ How it behaves:
 | Variable | Default | |
 |---|---|---|
 | `TOOLS_CONFIG` | empty | The tool server file. Empty means `tools.toml` here if it exists |
-| `LOG_LEVEL` | `info` | `debug`, `info`, `warning` or `error` |
 | `MAX_TOOL_CALLS_PER_TURN` | `5` | |
 | `TURN_TIMEOUT_SECONDS` | `120` | For one whole request |
 | `TOOL_TIMEOUT_SECONDS` | `10` | For one tool call |

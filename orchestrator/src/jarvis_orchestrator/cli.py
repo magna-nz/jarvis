@@ -40,6 +40,8 @@ def ask(
         response = http.post("v1/converse", json=body)
     except httpx.TimeoutException:
         raise AskError("the orchestrator did not answer in time") from None
+    except UnicodeError:
+        raise AskError("what was asked is not valid text (UTF-8)") from None
     except (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError) as error:
         raise AskError(
             f"cannot reach the orchestrator at {http.base_url} ({type(error).__name__}). "
@@ -130,7 +132,7 @@ def main(
         args = _parser().parse_args(argv)
     except SystemExit as stop:
         return int(stop.code or 0)
-    if not math.isfinite(args.timeout) or args.timeout <= 0:
+    if not math.isfinite(args.timeout) or not 0 < args.timeout <= 86400:
         print("jarvis: --timeout must be a number of seconds, more than 0", file=err)
         return 2
     address = _usable_address(args.url)
@@ -175,7 +177,7 @@ def _usable_address(given: str) -> str | None:
             return None
     except Exception:  # noqa: BLE001 - whatever an odd address makes the parser raise
         return None
-    if not usable or "?" in given or "#" in given:
+    if not usable or any(mark in given for mark in "?#@"):
         return None
     return given if given.endswith("/") else given + "/"
 
