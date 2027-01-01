@@ -21,6 +21,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .announce import HomeAssistantDelivery
 from .config import Settings
+from .devices import Devices
 from .llm import LLM, LLMError, LLMUnavailable, OpenAICompatibleLLM
 from .reminders import (
     Deliverer,
@@ -198,6 +199,7 @@ def create_app(
         home_assistant = None
         scheduler = None
         store = None
+        devices = None
         # Everything from here is inside the try, so a start that fails or is
         # cancelled part-way still closes what it opened.
         try:
@@ -217,6 +219,9 @@ def create_app(
             if toolbox is not None:
                 await toolbox.start(wait_seconds=settings.tool_connect_timeout_seconds)
                 log.info("tool servers: %s", toolbox.status() or "none")
+                devices = Devices(toolbox, refresh_seconds=settings.devices_refresh_seconds)
+                toolbox.devices = devices.known
+                devices.start()
             app.state.orchestrator = Orchestrator(
                 llm or owned,
                 sessions,
@@ -251,6 +256,8 @@ def create_app(
             )
             yield
         finally:
+            if devices is not None:
+                await devices.stop()
             if scheduler is not None:
                 await scheduler.stop()
             if home_assistant is not None:

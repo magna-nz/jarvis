@@ -316,6 +316,15 @@ restart. Stored on disk, fired through the announce path in 5.4.
 The LLM calls a tool on the `home-assistant` server. "The lamp" is resolved
 using the room the request came from.
 
+The orchestrator knows what the devices are called: each one's name, area
+and kind, read from Home Assistant's `GetLiveContext` tool in the background
+every five minutes. Home Assistant's tools find a device by its exact name or
+by area and kind, and a small model sends "the ceiling lights" as the lights
+in an area called Ceiling. When no area has that name and exactly one device
+of that kind has a name starting with it, the orchestrator names that device
+in the call. The list is not given to the LLM: measured, it made the model
+pick devices off the list for plain requests like "the lamp".
+
 ### 6.5 Music
 
 The LLM calls the `music` tool with a query and the room. The tool asks Music

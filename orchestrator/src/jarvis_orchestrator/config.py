@@ -59,6 +59,9 @@ class Settings(BaseSettings):
     tool_retry_seconds: float = Field(default=30.0, gt=0, allow_inf_nan=False)
     # The most text kept from one tool result, in characters.
     max_tool_result_chars: int = Field(default=4000, ge=100)
+    # How often the names of the devices are read from Home Assistant, for
+    # putting right a call that takes a device's name for a room. 0: never.
+    devices_refresh_seconds: float = Field(default=300.0, ge=0, allow_inf_nan=False)
 
     # The longest utterance accepted, in characters.
     max_text_length: int = Field(default=2000, ge=1)
