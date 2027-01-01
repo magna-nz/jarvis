@@ -67,9 +67,12 @@ def clean_url(given: str) -> str:
         raise ValueError("not an http or https address")
     if url.user or url.password or url.query_string or url.fragment:
         raise ValueError("an address with a user name, query or fragment")
-    if "?" in text or "#" in text or "@" in text:
+    kept = str(url).rstrip("/")
+    # Both as given and as kept: an escaped mark is written out plainly in
+    # the kept form, and the kept form is what gets read back later.
+    if any(mark in text or mark in kept for mark in "?#@"):
         raise ValueError("an address with a user name, query or fragment")
-    return str(url).rstrip("/")
+    return kept
 
 
 def new_session(hass: HomeAssistant, *, for_entry: bool) -> aiohttp.ClientSession:
@@ -82,6 +85,9 @@ def new_session(hass: HomeAssistant, *, for_entry: bool) -> aiohttp.ClientSessio
     return async_create_clientsession(
         hass, auto_cleanup=for_entry, cookie_jar=aiohttp.DummyCookieJar()
     )
+
+
+MADE_SESSION_PREFIX = "ha-"
 
 
 def is_text(value: str) -> bool:
@@ -99,16 +105,19 @@ def session_for(conversation_id: str) -> str:
 
     It is Home Assistant's own id whenever the orchestrator would keep that.
     An id it would not keep (blank, too long, not text) is swapped for a
-    fixed name made from it, so the conversation still has one session.
+    fixed name made from it, so the conversation still has one session. So
+    is an id that already looks like one of those names, so that it cannot
+    be taken for another conversation's.
     """
     if (
         conversation_id.strip()
+        and not conversation_id.startswith(MADE_SESSION_PREFIX)
         and len(conversation_id) <= MAX_SESSION_ID_CHARS
         and is_text(conversation_id)
     ):
         return conversation_id
     digest = hashlib.sha256(conversation_id.encode("utf-8", "surrogatepass")).hexdigest()
-    return f"ha-{digest[:40]}"
+    return f"{MADE_SESSION_PREFIX}{digest[:40]}"
 
 
 class JarvisClient:

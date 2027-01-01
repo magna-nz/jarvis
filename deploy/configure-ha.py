@@ -804,6 +804,8 @@ async def check_room(ha, pipeline_id, agent):
     )
     if result["error"] or not result["answer"]:
         raise Failed(f"The question from '{room}' was not answered: {result['answer']}")
+    if result["local"] or result["engine"] != agent:
+        raise Failed(f"The question from '{room}' was handled by {result['engine']}, not {agent}.")
     log(f"answer from '{room}': {result['answer']}")
 
 

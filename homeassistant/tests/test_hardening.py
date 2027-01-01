@@ -51,14 +51,13 @@ async def test_a_reply_that_is_not_proper_text_is_not_passed_on(hass, jarvis, or
     assert "4321" not in logged(caplog)
 
 
-async def test_a_cookie_that_cannot_be_read_does_not_reach_the_log(
-    hass, jarvis, orchestrator, caplog
-):
-    caplog.set_level(logging.DEBUG)
-    orchestrator.raw = json.dumps(GOOD).encode()
-    orchestrator.headers = {"Set-Cookie": "my pin is 4321=x; Path=/"}
-    assert speech(await say(hass, "hello")) == "Paris."
-    assert "4321" not in logged(caplog)
+async def test_no_cookies_are_kept_or_read(hass, jarvis):
+    """A cookie that cannot be read is written to the log by the cookie jar,
+    name and all, and the name is the orchestrator's to choose."""
+    import aiohttp
+
+    jar = jarvis.runtime_data._session.cookie_jar  # noqa: SLF001
+    assert isinstance(jar, aiohttp.DummyCookieJar)
 
 
 # --- nothing is raised out of the agent
@@ -142,3 +141,21 @@ async def test_removing_the_integration_lets_go_of_its_session(hass, jarvis):
     assert not session.closed
     assert await hass.config_entries.async_unload(jarvis.entry_id)
     assert session.closed
+
+
+async def test_an_id_that_looks_like_a_made_up_one_cannot_join_its_conversation(
+    hass, jarvis, orchestrator
+):
+    await say(hass, "one", conversation_id="   ")
+    made = orchestrator.requests[0]["session_id"]
+    await say(hass, "two", conversation_id=made)
+    assert orchestrator.requests[1]["session_id"] != made
+
+
+async def test_an_address_that_only_looks_right_until_it_is_kept_is_refused(hass):
+    flow = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    result = await hass.config_entries.flow.async_configure(
+        flow["flow_id"], {CONF_URL: "http://example.com/%40"}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "invalid_url"}

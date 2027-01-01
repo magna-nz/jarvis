@@ -18,13 +18,15 @@ class JarvisConfigFlow(ConfigFlow, domain=DOMAIN):
             url = clean_url(given)
         except ValueError:
             return None, "invalid_url"
-        client = JarvisClient(new_session(self.hass, for_entry=False), url)
+        session = new_session(self.hass, for_entry=False)
         try:
-            await client.healthy()
+            await JarvisClient(session, url).healthy()
+        except ValueError:
+            return None, "invalid_url"
         except OrchestratorError as error:
             return None, "not_jarvis" if error.reason == "not_jarvis" else "cannot_connect"
         finally:
-            client.close()
+            session.detach()
         return url, None
 
     def _form(self, step: str, given: str, errors: dict[str, str]) -> ConfigFlowResult:
