@@ -1,0 +1,21 @@
+import os
+
+import pytest
+
+_SETTINGS = [
+    "ORCHESTRATOR_HOST", "ORCHESTRATOR_PORT", "LLM_BASE_URL", "LLM_MODEL", "LLM_API_KEY",
+    "LLM_TIMEOUT_SECONDS", "LLM_REASONING_EFFORT", "SESSION_IDLE_SECONDS",
+    "SESSION_MAX_EXCHANGES", "SESSION_MAX_COUNT", "MAX_TEXT_LENGTH",
+]  # fmt: skip
+
+
+@pytest.fixture(autouse=True)
+def _no_machine_settings(request, monkeypatch):
+    """Tests must not depend on what this machine has exported. The live
+    tests are the exception: they are meant to use the machine's LLM."""
+    if request.node.get_closest_marker("live"):
+        return
+    # Settings are read whatever their case, so remove them whatever their case.
+    for name in list(os.environ):
+        if name.upper() in _SETTINGS:
+            monkeypatch.delenv(name)

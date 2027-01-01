@@ -19,3 +19,9 @@ deploy/ha-outgoing.*
 
 # The record setup.sh keeps of each run.
 deploy/setup.log
+
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/

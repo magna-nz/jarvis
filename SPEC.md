@@ -1,6 +1,7 @@
 # Jarvis specification
 
-Status: draft. Nothing is built. Items marked **(verify)** are assumptions that
+Status: draft. The platform and the orchestrator's core are built; the rest is
+design. Items marked **(verify)** are assumptions that
 have not been tested and are tracked in [Open questions](#11-open-questions).
 
 ## 1. Summary
@@ -114,6 +115,22 @@ Response:
 }
 ```
 
+Only `text` is required. A request without a `session_id` starts a conversation
+and the response carries the id to send next time. Sessions live in memory and
+are forgotten after five minutes without a request (`SESSION_IDLE_SECONDS`).
+
+A request that is not valid gets a 422 and the LLM is not called. If the LLM
+cannot be reached or does not answer in time the response is a 503; if it
+answers with an error or nothing usable, a 502. A 503 is also the answer when
+every conversation allowed is in the middle of a turn. Every error carries
+`{"error": "<code>", "message": "<what happened>"}`, and a failed turn is not
+added to the conversation, so the same thing can be asked again.
+
+The orchestrator sends the API's standard `reasoning_effort` field, set to
+`none` by default, so that a reasoning model does not think before a spoken
+reply. On `qwen3:8b` that is the difference between under one second and over
+five for a one-sentence answer.
+
 - `session_id` ties follow-up utterances to the same conversation. The orchestrator expires a session after a short idle period.
 - `room` and `satellite_id` come from Home Assistant, never from the LLM.
 - `continue_listening` asks the puck to reopen the microphone for an answer to a question Jarvis just asked.
@@ -212,12 +229,13 @@ its own address, so moving a part means changing a host name.
 | Whisper (Wyoming) | 10300 | Uses the GPU |
 | Piper (Wyoming) | 10200 | |
 | Ollama | 11434 | Uses the GPU |
-| Orchestrator | 8700 | Proposed |
+| Orchestrator | 8700 | Runs natively with `uv` for now; joins the compose file with the conversation agent |
 | Music Assistant | 8095 | |
 
 Every address, port and image version is in `deploy/.env`. Home Assistant
 reaches Ollama by the name `ollama.internal`, which the compose file points at
-whatever `OLLAMA_HOST_IP` says, so moving Ollama changes one line. The name has
+whatever `OLLAMA_HOST_IP` says, so moving Ollama changes one line there and one,
+`LLM_BASE_URL`, in the orchestrator's own configuration. The name has
 to end in `.internal`: an Ollama listening only on its own machine refuses
 requests addressed to a name it does not recognise.
 
@@ -259,7 +277,7 @@ Each phase ends with something that works and can be lived with.
 2. **Music Assistant targeting the puck.** Confirm the Voice PE works as a Music Assistant player, including ducking the music while Jarvis speaks.
 3. **Streaming replies.** Can a custom conversation agent stream partial text into Home Assistant's text-to-speech, or does the reply have to be complete first? This decides whether the latency target is reachable for long answers.
 4. **Which model.** It must fit in 12 GB beside Whisper and call tools reliably. Needs a small evaluation set of real requests rather than a guess.
-5. **Orchestrator language.** The conversation agent must be Python. The orchestrator can be anything with an MCP client and an HTTP server.
+5. ~~**Orchestrator language.**~~ Decided: Python, with FastAPI. The conversation agent must be Python anyway, and the MCP client library is best supported there.
 6. **Spotify access.** Premium is required for playback control, and Spotify's developer terms have tightened. Check what Music Assistant needs at the time.
 7. **PC operating system.** Windows with WSL2 or Linux changes how the GPU reaches the containers.
 8. **Knowledge beyond the model.** Weather, news and "what's on my calendar" each need a tool. Which come first?
