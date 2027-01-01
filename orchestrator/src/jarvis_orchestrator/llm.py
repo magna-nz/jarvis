@@ -215,6 +215,8 @@ def _tool_calls(raw: object) -> list[ToolCall]:
             # Missing, or the same as an earlier one: each result has to be
             # matched to exactly one call.
             call_id = f"call_{uuid.uuid4().hex[:12]}"
+            while call_id in seen:
+                call_id = f"call_{uuid.uuid4().hex[:12]}"
         seen.add(call_id)
         calls.append(ToolCall(id=call_id, name=name, arguments=arguments))
     return calls

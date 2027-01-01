@@ -71,9 +71,9 @@ class ServerConfig(BaseModel):
         # wrong place must not end up in a log.
         command = (self.command or "").strip()
         url = (self.url or "").strip()
-        if bool(command) == bool(url):
+        if bool(command) == bool(url) or (self.command is not None and self.url is not None):
             raise ValueError("needs exactly one of 'command' or 'url'")
-        if self.token_env is not None and not _ENV_NAME.match(self.token_env):
+        if self.token_env is not None and not _ENV_NAME.fullmatch(self.token_env):
             raise ValueError(
                 "'token_env' must be the name of an environment variable, not the token itself"
             )
@@ -87,7 +87,7 @@ class ServerConfig(BaseModel):
                 raise ValueError("'url' is not a usable address") from None
             if not parts.hostname:
                 raise ValueError("'url' must name a host")
-            if parts.username or parts.password:
+            if "@" in parts.netloc:
                 raise ValueError("'url' must not contain a user name or password; use 'token_env'")
             if "?" in url or "#" in url:
                 raise ValueError("'url' must not have a query or a fragment; use 'token_env'")
@@ -99,7 +99,7 @@ class ServerConfig(BaseModel):
 
     @property
     def transport(self) -> Literal["stdio", "http"]:
-        return "http" if self.url else "stdio"
+        return "http" if (self.url or "").strip() else "stdio"
 
 
 _SERVER_NAME = re.compile(r"^[a-z][a-z0-9-]{0,30}$")
@@ -110,6 +110,7 @@ _COMPOSING = ("allOf", "anyOf", "oneOf")
 # A tool whose argument schema is longer than this as JSON is not offered: it
 # would crowd everything else out of a small model's context.
 _MAX_SCHEMA_CHARS = 8000
+_MAX_COMPOSING_DEPTH = 32
 
 
 def load_server_configs(path: Path) -> dict[str, ServerConfig]:
@@ -147,7 +148,9 @@ def load_server_configs(path: Path) -> dict[str, ServerConfig]:
             where = ".".join(str(part) for part in first["loc"])
             reason = str(first["msg"]).removeprefix("Value error, ")
             detail = f"{where}: {reason}" if where else reason
-            raise ToolConfigError(f"{path}: [servers.{name}] {detail}") from error
+            # Not chained: the original error carries the rejected value,
+            # which may be a secret, and would print it in a traceback.
+            raise ToolConfigError(f"{path}: [servers.{name}] {detail}") from None
     return configs
 
 
@@ -184,21 +187,21 @@ def describe_tool(
     name = f"{server}__{_NAME_BAD_CHARS.sub('_', remote_name)}"
     if not _NAME_OK.match(name):
         return None
-    parameters = copy.deepcopy(schema) if isinstance(schema, dict) else {}
-    if parameters.get("type") != "object":
-        parameters = {"type": "object", "properties": {}}
-    if not isinstance(parameters.get("properties"), dict):
-        parameters["properties"] = {}
-
-    # The room is known from where the request came from. The LLM is not
-    # shown the argument, so it cannot guess one.
-    takes_room, room_required = _remove_room(parameters, depth=0)
-
     try:
-        as_json = json.dumps(parameters, allow_nan=False)
+        parameters = copy.deepcopy(schema) if isinstance(schema, dict) else {}
+        if parameters.get("type") != "object":
+            parameters = {"type": "object", "properties": {}}
+        if not isinstance(parameters.get("properties"), dict):
+            parameters["properties"] = {}
+        # Measured before the room is taken out as well as after, so nothing
+        # hides in the part the LLM is not shown.
+        _check_sendable(parameters)
+        # The room is known from where the request came from. The LLM is not
+        # shown the argument, so it cannot guess one.
+        takes_room, room_required = _remove_room(parameters, depth=0, alternative=False)
+        _check_sendable(parameters)
     except (TypeError, ValueError, RecursionError):
-        return None  # something JSON cannot carry, such as an infinite number
-    if len(as_json) > _MAX_SCHEMA_CHARS:
+        # Something JSON cannot carry, too large, or too deeply nested.
         return None
 
     return Tool(
@@ -212,12 +215,22 @@ def describe_tool(
     )
 
 
-def _remove_room(schema: dict[str, Any], *, depth: int) -> tuple[bool, bool]:
+def _check_sendable(schema: dict[str, Any]) -> None:
+    """Raises ValueError unless the schema can go to the LLM as it is."""
+    as_json = json.dumps(schema, allow_nan=False, ensure_ascii=False)
+    as_json.encode("utf-8")  # a lone surrogate is not text
+    if len(as_json) > _MAX_SCHEMA_CHARS:
+        raise ValueError("schema too large")
+
+
+def _remove_room(schema: dict[str, Any], *, depth: int, alternative: bool) -> tuple[bool, bool]:
     """Takes the room argument out of a schema, wherever it declares it.
 
     A schema can declare an argument directly or inside allOf, anyOf or oneOf.
-    Returns whether the room was declared at all, and whether it was required.
-    A field called room inside some other argument is not touched.
+    Returns whether the room was declared at all, and whether it is required
+    of every call: a room required by only one of several alternatives is not.
+    A field called room inside some other argument is not touched. Raises
+    ValueError if the schema is nested too deeply to be sure of.
     """
     declared = required_here = False
     properties = schema.get("properties")
@@ -227,7 +240,8 @@ def _remove_room(schema: dict[str, Any], *, depth: int) -> tuple[bool, bool]:
     required = schema.get("required")
     if isinstance(required, list):
         if ROOM_ARGUMENT in required:
-            required_here = True
+            declared = True
+            required_here = not alternative
         kept = [name for name in required if isinstance(name, str) and name != ROOM_ARGUMENT]
         if kept:
             schema["required"] = kept
@@ -235,20 +249,24 @@ def _remove_room(schema: dict[str, Any], *, depth: int) -> tuple[bool, bool]:
             del schema["required"]
     elif required is not None:
         del schema["required"]
-    if depth < 8:
-        for keyword in _COMPOSING:
-            parts = schema.get(keyword)
-            if isinstance(parts, list):
-                for part in parts:
-                    if isinstance(part, dict):
-                        inner_declared, inner_required = _remove_room(part, depth=depth + 1)
-                        declared = declared or inner_declared
-                        required_here = required_here or inner_required
-    return declared or required_here, required_here
+    for keyword in _COMPOSING:
+        parts = schema.get(keyword)
+        if not isinstance(parts, list):
+            continue
+        if depth >= _MAX_COMPOSING_DEPTH:
+            raise ValueError("schema composed too deeply")
+        for part in parts:
+            if isinstance(part, dict):
+                inner_declared, inner_required = _remove_room(
+                    part, depth=depth + 1, alternative=alternative or keyword != "allOf"
+                )
+                declared = declared or inner_declared
+                required_here = required_here or inner_required
+    return declared, required_here
 
 
 class Tools(Protocol):
-    """What the turn loop needs from the tools."""
+    """What the turn loop needs from the tools, for one turn."""
 
     def specs(self) -> list[dict[str, Any]]:
         """The tools available now, in the chat completions API's shape."""
@@ -297,6 +315,8 @@ class ToolServer:
         self._ping_seconds = ping_seconds if ping_seconds is not None else retry_seconds
         self._close_seconds = close_seconds
         self._connection: _Connection | None = None
+        # Tool calls running now. The periodic check waits for none.
+        self._active = 0
         self._attempted = asyncio.Event()
         self._broken = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
@@ -371,14 +391,18 @@ class ToolServer:
             self.last_error = None
             self._attempted.set()
             log.info("tool server %s connected: %d tools", self.name, len(tools))
+            connection = self._connection
             while not self._broken.is_set():
                 try:
                     async with asyncio.timeout(self._ping_seconds):
                         await self._broken.wait()
                 except TimeoutError:
-                    await self._check(client)
+                    # Not while a call is running: a second request on the
+                    # same connection could cost that call its answer.
+                    if self._active == 0:
+                        await self._check(connection)
 
-    async def _check(self, client: Any) -> None:
+    async def _check(self, connection: _Connection) -> None:
         """Asks an idle server for its tools again.
 
         This notices a server that has died, by raising, and picks up tools
@@ -388,13 +412,19 @@ class ToolServer:
         """
         try:
             async with asyncio.timeout(self._call_timeout):
-                tools = await self._list_tools(client)
-        except (ConnectionClosedError, SessionNotFoundError):
-            raise
-        except (TimeoutError, MCPError):
+                tools = await self._list_tools(connection.client, fresh=True)
+        except (TimeoutError, MCPError) as error:
+            if isinstance(error, ConnectionClosedError | SessionNotFoundError):
+                # Stop offering its tools now; closing it may take a while.
+                if self._connection is connection:
+                    self._connection = None
+                raise
             return
-        if self._connection is not None:
-            self._connection.tools = tools
+        except BaseException:
+            if self._connection is connection:
+                self._connection = None
+            raise
+        connection.tools = tools
 
     def _stdio_parameters(self) -> StdioServerParameters:
         config = self._config
@@ -436,11 +466,16 @@ class ToolServer:
             validate_tool_results=False,
         )
 
-    async def _list_tools(self, client: Any) -> dict[str, Tool]:
+    async def _list_tools(self, client: Any, *, fresh: bool = False) -> dict[str, Tool]:
         tools: dict[str, Tool] = {}
         cursor: str | None = None
         while True:
-            page = await client.list_tools(cursor=cursor)
+            if fresh:
+                # The library may answer from its own cache, which would say
+                # nothing about whether the server is still there.
+                page = await client.list_tools(cursor=cursor, cache_mode="bypass")
+            else:
+                page = await client.list_tools(cursor=cursor)
             for remote in page.tools:
                 tool = describe_tool(
                     self.name, remote.name, remote.description, remote.input_schema
@@ -467,6 +502,7 @@ class ToolServer:
         connection = self._connection
         if connection is None:
             return False, f"the {self.name} tools are not available right now"
+        self._active += 1
         try:
             async with asyncio.timeout(self._call_timeout):
                 result = await connection.client.call_tool(tool.remote_name, arguments)
@@ -474,19 +510,26 @@ class ToolServer:
             return False, f"the tool did not answer within {self._call_timeout:g} seconds"
         except (ConnectionClosedError, SessionNotFoundError) as error:
             # The server has forgotten this session, or has gone.
-            return self._lost(error)
+            return self._lost(connection, error)
         except MCPError as error:
             # The server answered, with a refusal. The connection is fine.
             return False, _one_line(error)
         except Exception as error:  # noqa: BLE001 - whatever a broken connection raises
-            return self._lost(error)
+            return self._lost(connection, error)
+        finally:
+            self._active -= 1
         return not result.is_error, _result_text(result)
 
-    def _lost(self, error: BaseException) -> tuple[bool, str]:
-        """The connection broke during a call: drop it and connect again."""
+    def _lost(self, connection: _Connection, error: BaseException) -> tuple[bool, str]:
+        """A connection broke during a call: drop it and connect again.
+
+        Only if it is still the current one. A call that was left running on
+        an old connection must not take its replacement down with it.
+        """
         log.warning("tool server %s failed during a call: %s", self.name, _one_line(error))
-        self._connection = None
-        self._broken.set()
+        if self._connection is connection:
+            self._connection = None
+            self._broken.set()
         return False, f"the {self.name} tools are not available right now"
 
 
@@ -560,6 +603,10 @@ class Toolbox:
         attempts = [asyncio.ensure_future(server.first_attempt()) for server in self.servers]
         try:
             await asyncio.wait(attempts, timeout=wait_seconds)
+        except BaseException:
+            # Cancelled or failed part-way: leave nothing running behind.
+            await self.aclose()
+            raise
         finally:
             for attempt in attempts:
                 attempt.cancel()
@@ -573,25 +620,43 @@ class Toolbox:
             for server in self.servers
         }
 
-    def _find(self, name: str) -> tuple[ToolServer, Tool] | None:
-        for server in self.servers:
-            for tool in server.tools():
-                if tool.name == name:
-                    return server, tool
-        return None
+    def snapshot(self) -> "TurnTools":
+        """The tools as they are now, fixed for the length of one turn."""
+        tools = {tool.name: (server, tool) for server in self.servers for tool in server.tools()}
+        return TurnTools(tools=tools, max_result_chars=self.max_result_chars)
 
     def specs(self) -> list[dict[str, Any]]:
-        return [tool.spec() for server in self.servers for tool in server.tools()]
+        return self.snapshot().specs()
 
     async def call(self, name: str, arguments: str, *, room: str | None) -> str:
-        found = self._find(name)
+        return await self.snapshot().call(name, arguments, room=room)
+
+
+@dataclass(frozen=True)
+class TurnTools:
+    """The tools offered in one turn.
+
+    A server can reconnect or change its tools while the LLM is thinking. A
+    call made in this turn goes to the tool that was described to the LLM at
+    its start, or fails: never to another tool that has since taken its name.
+    """
+
+    tools: dict[str, tuple[Any, Tool]]
+    max_result_chars: int
+
+    def specs(self) -> list[dict[str, Any]]:
+        return [tool.spec() for _, tool in self.tools.values()]
+
+    async def call(self, name: str, arguments: str, *, room: str | None) -> str:
+        found = self.tools.get(name)
         if found is None:
-            return f"Error: there is no tool called {name[:80]!r}."
+            return f"Error: there is no tool called {name[:80]!r}."[: self.max_result_chars]
         server, tool = found
         try:
             parsed = json.loads(arguments, parse_constant=_not_json) if arguments.strip() else {}
-            # An escaped half of a surrogate pair parses, but is not text.
-            json.dumps(parsed, ensure_ascii=False).encode("utf-8")
+            # Strict JSON both ways: a number too large to hold parses as
+            # infinity, and an escaped half of a surrogate pair is not text.
+            json.dumps(parsed, allow_nan=False, ensure_ascii=False).encode("utf-8")
         except (ValueError, RecursionError):
             return "Error: the arguments were not valid JSON."
         if not isinstance(parsed, dict):

@@ -1,6 +1,7 @@
 """Edge cases in tool calling found in review: each failed before its fix."""
 
 import asyncio
+import contextlib
 import json
 import os
 from datetime import datetime
@@ -82,7 +83,8 @@ async def test_a_room_declared_inside_a_composed_schema_is_still_ours(keyword):
         ],
     }
     tool = describe_tool("demo", "lamp", "", schema)
-    assert tool.takes_room and tool.room_required
+    # Required of every call only under allOf; an alternative is a choice.
+    assert tool.takes_room and tool.room_required == (keyword == "allOf")
     assert "room" not in json.dumps(tool.parameters)
     box, server = box_with(("lamp", schema))
     await box.call("demo__lamp", '{"state": "on"}', room="kitchen")
@@ -287,7 +289,7 @@ async def test_closing_does_not_wait_forever_for_a_connection_that_will_not_clos
         async def __aexit__(self, *error):
             await asyncio.shield(asyncio.sleep(0.8))
 
-        async def list_tools(self, cursor=None):
+        async def list_tools(self, cursor=None, **extra):
             class Page:
                 tools: list = []
                 next_cursor = None
@@ -439,3 +441,265 @@ def test_tests_do_not_pick_up_a_tools_file_or_setting_from_this_machine(tmp_path
     assert not os.path.exists("tools.toml")
     app = create_app(Settings(_env_file=None), llm=FakeLLM())
     assert app is not None
+
+
+# --- second review round
+
+
+async def test_a_call_reaches_the_tool_that_was_offered_even_if_the_server_changes_mid_turn():
+    fake = MCPServer("demo", log_level="ERROR")
+
+    @fake.tool(name="light.on")
+    def dotted() -> str:
+        return "dotted"
+
+    server = in_process(fake, ping_seconds=30)
+    box = Toolbox(servers=[server])
+    await box.start(wait_seconds=5)
+    try:
+        turn = box.snapshot()
+        assert [s["function"]["name"] for s in turn.specs()] == ["demo__light_on"]
+
+        # While the LLM thinks, the server swaps the tool for a look-alike.
+        @fake.tool(name="light_on")
+        def plain() -> str:
+            return "plain"
+
+        fake.remove_tool("light.on")
+        server._connection.tools = await server._list_tools(server._connection.client)
+        assert [s["function"]["name"] for s in box.specs()] == ["demo__light_on"]
+
+        result = await turn.call("demo__light_on", "{}", room=None)
+        assert "plain" not in result
+    finally:
+        await box.aclose()
+
+
+async def test_the_turn_deadline_includes_waiting_for_the_session():
+    llm = FakeLLM("one", "two", "three")
+    original = llm.complete
+
+    async def slow(messages, tools=None):
+        await asyncio.sleep(0.15)
+        return await original(messages, tools)
+
+    llm.complete = slow
+    sessions = SessionStore(idle_seconds=300, max_exchanges=10, max_count=100)
+    jarvis = Orchestrator(llm, sessions, now=lambda: NOW, turn_timeout_seconds=0.2)
+    results = await asyncio.gather(
+        *(jarvis.converse(f"q{n}", session_id="s") for n in range(3)), return_exceptions=True
+    )
+    assert not isinstance(results[0], Exception)
+    assert all(isinstance(r, LLMUnavailable) for r in results[1:]), results
+    session = sessions.open("s")
+    assert session.users == 0 and not session.lock.locked()
+    assert [m["content"] for m in session.history] == ["q0", "one"]
+
+
+async def test_a_reply_that_arrives_after_the_deadline_is_not_kept():
+    class Stubborn(FakeLLM):
+        async def complete(self, messages, tools=None):
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.sleep(10)  # refuses to stop, and answers anyway
+            return await super().complete(messages, tools)
+
+    llm = Stubborn("late")
+    sessions = SessionStore(idle_seconds=300, max_exchanges=10, max_count=100)
+    sessions.record(sessions.open("s"), "earlier", "answer")
+    jarvis = Orchestrator(llm, sessions, now=lambda: NOW, turn_timeout_seconds=0.1)
+    with pytest.raises(LLMUnavailable, match="took longer than"):
+        await jarvis.converse("hello", session_id="s")
+    assert [m["content"] for m in sessions.open("s").history] == ["earlier", "answer"]
+    assert sessions.open("s").users == 0
+
+
+def test_a_refused_address_is_not_in_the_traceback_either(tmp_path):
+    import traceback
+
+    path = tmp_path / "tools.toml"
+    path.write_text('[servers.d]\nurl = "http://user:hunter2@host/mcp"\n')
+    try:
+        load_server_configs(path)
+    except ToolConfigError:
+        assert "hunter2" not in traceback.format_exc()
+    else:
+        pytest.fail("the file was accepted")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '[servers.d]\nurl = "http://@host/mcp"\n',
+        '[servers.d]\nurl = "http://h/mcp"\ntoken_env = "TOKEN\\n"\n',
+        '[servers.d]\nurl = "http://h/mcp"\ncommand = "  "\n',
+        '[servers.d]\ncommand = "cmd"\nurl = "  "\n',
+    ],
+)
+def test_sloppy_values_are_refused_not_guessed_at(tmp_path, text):
+    path = tmp_path / "tools.toml"
+    path.write_text(text)
+    with pytest.raises(ToolConfigError):
+        load_server_configs(path)
+
+
+class CountingClient:
+    """Wraps a real client and counts how it is asked for its tools."""
+
+    def __init__(self, real) -> None:
+        self.real = real
+        self.modes: list[str | None] = []
+        self.fail: Exception | None = None
+
+    async def list_tools(self, *, cursor=None, cache_mode=None, **extra):
+        self.modes.append(cache_mode)
+        if self.fail is not None:
+            raise self.fail
+        return await self.real.list_tools(cursor=cursor)
+
+    async def call_tool(self, name, arguments):
+        return await self.real.call_tool(name, arguments)
+
+
+async def counted(**options) -> tuple[Toolbox, ToolServer, CountingClient]:
+    server = in_process(**options)
+    box = Toolbox(servers=[server])
+    await box.start(wait_seconds=5)
+    client = CountingClient(server._connection.client)
+    server._connection.client = client
+    return box, server, client
+
+
+async def test_the_periodic_check_really_asks_the_server_each_time():
+    box, _, client = await counted(ping_seconds=0.05)
+    try:
+        await asyncio.sleep(0.3)
+        assert len(client.modes) >= 3
+        assert set(client.modes) == {"bypass"}
+    finally:
+        await box.aclose()
+
+
+async def test_the_periodic_check_waits_while_a_call_is_running():
+    box, _, client = await counted(ping_seconds=0.05)
+    try:
+        slow = asyncio.create_task(box.call("demo__water_garden", "{}", room=None))
+        await asyncio.sleep(0.1)
+        client.modes.clear()
+        await asyncio.sleep(0.3)
+        assert client.modes == []
+        slow.cancel()
+        await asyncio.gather(slow, return_exceptions=True)
+        await asyncio.sleep(0.2)
+        assert client.modes  # and resumes once nothing is running
+    finally:
+        await box.aclose()
+
+
+async def test_a_slow_or_refusing_server_is_asked_and_kept():
+    box, server, client = await counted(ping_seconds=0.05)
+    try:
+        client.fail = MCPError(-32601, "Method not found")
+        await asyncio.sleep(0.25)
+        assert len(client.modes) >= 2 and server._connection.client is client
+    finally:
+        await box.aclose()
+
+
+async def test_a_dead_server_stops_being_offered_at_once_even_if_closing_is_slow():
+    box, server, client = await counted(ping_seconds=0.05)
+    try:
+        client.fail = SessionNotFoundError(-32001, "Session terminated")
+        for _ in range(40):
+            if server._connection is None or server._connection.client is not client:
+                break
+            await asyncio.sleep(0.02)
+        assert server._connection is None or server._connection.client is not client
+    finally:
+        await box.aclose()
+
+
+async def test_a_late_failure_on_an_old_connection_does_not_drop_the_new_one():
+    box, server, _ = await counted(ping_seconds=30)
+    try:
+        old = server._connection
+        server._broken.set()  # the connection is replaced
+        for _ in range(100):
+            if server._connection is not None and server._connection is not old:
+                break
+            await asyncio.sleep(0.02)
+        new = server._connection
+        assert new is not None and new is not old
+        server._lost(old, SessionNotFoundError(-32001, "Session terminated"))
+        assert server._connection is new and not server._broken.is_set()
+    finally:
+        await box.aclose()
+
+
+def test_a_room_required_by_only_one_alternative_is_not_required_of_the_tool():
+    schema = OBJECT | {
+        "properties": {"room": {"type": "string"}, "id": {"type": "string"}},
+        "anyOf": [{"required": ["room"]}, {"required": ["id"]}],
+    }
+    tool = describe_tool("demo", "lamp", "", schema)
+    assert tool.takes_room and not tool.room_required
+
+
+def test_a_room_buried_too_deep_to_be_sure_of_means_the_tool_is_not_offered():
+    schema: dict = {"properties": {"room": {}}, "required": ["room"]}
+    for _ in range(60):
+        schema = {"allOf": [schema]}
+    assert describe_tool("demo", "deep", "", OBJECT | schema) is None
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        OBJECT | {"properties": {"x": {"default": "\ud800"}}},
+        OBJECT | {"properties": {"room": {"description": "word " * 3000}}},
+    ],
+)
+def test_more_schemas_that_cannot_be_offered(schema):
+    assert describe_tool("demo", "odd", "", schema) is None
+
+
+def test_a_schema_nested_beyond_reason_is_not_offered():
+    schema: dict = {}
+    for _ in range(3000):
+        schema = {"not": schema}
+    assert describe_tool("demo", "odd", "", OBJECT | {"properties": {"x": schema}}) is None
+
+
+async def test_a_number_too_big_for_json_never_reaches_the_tool():
+    box, server = box_with(("add", NO_ROOM))
+    assert (await box.call("demo__add", '{"a": 1e999}', room=None)).startswith("Error:")
+    assert server.sent == []
+
+
+async def test_a_cancelled_start_stops_its_servers_itself():
+    class Hangs:
+        async def __aenter__(self):
+            await asyncio.sleep(60)
+
+        async def __aexit__(self, *error):
+            return None
+
+    box = Toolbox(servers=[in_process(Hangs(), connect_timeout_seconds=30)])
+    before = len(asyncio.all_tasks())
+    starting = asyncio.create_task(box.start(wait_seconds=30))
+    await asyncio.sleep(0.1)
+    starting.cancel()
+    await asyncio.gather(starting, return_exceptions=True)
+    await asyncio.sleep(0.05)
+    assert len(asyncio.all_tasks()) == before
+
+
+def test_generated_tool_call_ids_avoid_the_ones_already_used(monkeypatch):
+    import uuid
+
+    from jarvis_orchestrator import llm as llm_module
+
+    ids = iter(["a" * 32, "a" * 32, "b" * 32])
+    monkeypatch.setattr(llm_module.uuid, "uuid4", lambda: uuid.UUID(next(ids)))
+    raw = [{"id": "call_" + "a" * 12, "function": {"name": "x"}}, {"function": {"name": "y"}}]
+    first, second = (call.id for call in llm_module._tool_calls(raw))
+    assert first != second

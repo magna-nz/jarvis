@@ -90,28 +90,37 @@ class Orchestrator:
         A failed turn leaves the session's history as it was, so the person
         can simply ask again.
         """
-        async with self._sessions.use(session_id) as session:
-            # The tools are read once, so the list the LLM was shown is the
-            # list its calls are checked against for the whole turn.
-            specs = self._tools.specs() if self._tools else []
-            system = build_system_prompt(room=room, now=self._now(), has_tools=bool(specs))
-            messages: list[Message] = [
-                {"role": "system", "content": system},
-                *session.history,
-                {"role": "user", "content": text},
-            ]
-            try:
-                # Each LLM call and each tool call has its own limit; this one
-                # is on all of them together.
-                async with asyncio.timeout(self._turn_timeout_seconds):
-                    reply, calls_made = await self._run(messages, specs, room)
-            except TimeoutError as error:
-                raise LLMUnavailable(
-                    f"the request took longer than {self._turn_timeout_seconds:g} seconds"
-                ) from error
-            # Only what was said and what was answered is remembered. The
-            # tool traffic in between is not needed to follow the conversation.
-            self._sessions.record(session, text, reply)
+        try:
+            # Each LLM call and each tool call has its own limit; this one is
+            # on the whole request, waiting for the session's turn included.
+            async with (
+                asyncio.timeout(self._turn_timeout_seconds) as deadline,
+                self._sessions.use(session_id) as session,
+            ):
+                # The tools are fixed here for the whole turn: what the LLM is
+                # shown is exactly what its calls can reach.
+                tools = self._snapshot()
+                specs = tools.specs() if tools else []
+                system = build_system_prompt(room=room, now=self._now(), has_tools=bool(specs))
+                messages: list[Message] = [
+                    {"role": "system", "content": system},
+                    *session.history,
+                    {"role": "user", "content": text},
+                ]
+                reply, calls_made = await self._run(messages, specs, tools, room)
+                if deadline.expired():
+                    # Something refused to stop when told to and answered
+                    # late. The caller has been given up on, so this is not
+                    # an answer anyone heard.
+                    raise TimeoutError
+                # Only what was said and what was answered is remembered. The
+                # tool traffic in between is not needed to follow the
+                # conversation.
+                self._sessions.record(session, text, reply)
+        except TimeoutError as error:
+            raise LLMUnavailable(
+                f"the request took longer than {self._turn_timeout_seconds:g} seconds"
+            ) from error
         log.info(
             "turn session=%s room=%s exchanges=%d tool_calls=%d",
             session.id,
@@ -121,8 +130,18 @@ class Orchestrator:
         )
         return TurnResult(reply=reply, session_id=session.id)
 
+    def _snapshot(self) -> Tools | None:
+        if self._tools is None:
+            return None
+        snapshot = getattr(self._tools, "snapshot", None)
+        return snapshot() if snapshot is not None else self._tools
+
     async def _run(
-        self, messages: list[Message], specs: list[dict[str, Any]], room: str | None
+        self,
+        messages: list[Message],
+        specs: list[dict[str, Any]],
+        tools: Tools | None,
+        room: str | None,
     ) -> tuple[str, int]:
         """Asks the LLM, runs the tools it wants, and repeats until it answers
         in words. Returns the reply and how many tool calls were made."""
@@ -143,7 +162,7 @@ class Orchestrator:
                         "the LLM's answer had nothing to say once its reasoning was removed"
                     )
                 return reply, calls_made
-            if not offered or self._tools is None:
+            if not offered or tools is None:
                 raise LLMError("the LLM asked for a tool when none was offered")
 
             messages.append(answer.as_message())
@@ -157,7 +176,7 @@ class Orchestrator:
                     result = f"Error: there is no tool called {call.name[:80]!r}."
                 else:
                     calls_made += 1
-                    result = await self._tools.call(call.name, call.arguments, room=room)
+                    result = await tools.call(call.name, call.arguments, room=room)
                     log.info(
                         "tool call name=%s ok=%s", call.name[:80], not result.startswith("Error:")
                     )
