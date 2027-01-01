@@ -68,7 +68,9 @@ class Settings(BaseSettings):
     reminders_file: str = "reminders.db"
     # A reminder found this long after its time, because the computer was off
     # or nothing could deliver it, is recorded as missed and not spoken.
-    reminder_late_seconds: float = Field(default=3600.0, ge=0, allow_inf_nan=False)
+    # At least a minute: a scheduler is never on the dot, and less would miss
+    # every reminder.
+    reminder_late_seconds: float = Field(default=3600.0, ge=60, allow_inf_nan=False)
     # How long before a reminder that could not be delivered is tried again.
     reminder_retry_seconds: float = Field(default=30.0, gt=0, allow_inf_nan=False)
     # Reminders that may be waiting at once.

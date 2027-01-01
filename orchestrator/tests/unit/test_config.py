@@ -95,3 +95,9 @@ def test_a_home_assistant_address_that_cannot_be_used_is_refused(bad):
 def test_the_reminders_file_must_be_named():
     with pytest.raises(ValidationError):
         settings(reminders_file="  ")
+
+
+def test_the_late_limit_cannot_be_so_short_that_every_reminder_is_missed():
+    with pytest.raises(ValidationError):
+        settings(reminder_late_seconds="0")
+    assert settings(reminder_late_seconds="60").reminder_late_seconds == 60

@@ -125,7 +125,7 @@ class ReminderStore:
     def __init__(self, path: str | Path, *, max_pending: int = 200) -> None:
         self._max_pending = max_pending
         self._lock = threading.Lock()
-        if str(path).strip().startswith(":"):
+        if not str(path).strip() or str(path).strip().startswith(":"):
             # ":memory:" and its like are SQLite's names for nowhere at all.
             raise ReminderStoreError(_cannot_use(path, "is not the path of a file"))
         try:
@@ -325,6 +325,9 @@ class Scheduler:
         self._monotonic = monotonic
         # When each reminder that failed may be tried again, by id.
         self._retry_at: dict[int, float] = {}
+        # Delivered, but not yet recorded as delivered because the file could
+        # not be written: how each was delivered, by id. Never said twice.
+        self._said: dict[int, str] = {}
         self._changed = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
 
@@ -378,7 +381,10 @@ class Scheduler:
             # ones before it is not its own lateness.
             if started - reminder.due > self._late_seconds:
                 self._retry_at.pop(reminder.id, None)
-                await self._finish(reminder, "missed", late=late)
+                await self._record(reminder, "missed", late=late)
+                continue
+            if reminder.id in self._said:
+                await self._record(reminder, "delivered", late=late, how=self._said[reminder.id])
                 continue
             if self._retry_at.get(reminder.id, 0.0) > self._monotonic():
                 continue
@@ -391,7 +397,8 @@ class Scheduler:
                 problem = f"the delivery broke ({type(error).__name__})"
             else:
                 self._retry_at.pop(reminder.id, None)
-                await self._finish(reminder, "delivered", late=late, how=how)
+                self._said[reminder.id] = how
+                await self._record(reminder, "delivered", late=late, how=how)
                 continue
             self._retry_at[reminder.id] = self._monotonic() + self._retry_seconds
             log.warning("reminder %d not delivered yet: %s", reminder.id, problem)
@@ -401,6 +408,7 @@ class Scheduler:
         pending = await asyncio.to_thread(self._store.listed, "pending")
         waiting = {reminder.id for reminder in pending}
         self._retry_at = {id_: at for id_, at in self._retry_at.items() if id_ in waiting}
+        self._said = {id_: how for id_, how in self._said.items() if id_ in waiting}
         now, monotonic = self._clock(), self._monotonic()
         waits = []
         for reminder in pending:
@@ -413,6 +421,18 @@ class Scheduler:
                 wait = min(max(wait, retry_at - monotonic), gone)
             waits.append(wait)
         return min(waits) if waits else None
+
+    async def _record(
+        self, reminder: Reminder, state: State, *, late: float, how: str | None = None
+    ) -> None:
+        """Records the outcome. If the file cannot be written now, the rest
+        of the pass goes on and this is recorded at the next one."""
+        try:
+            await self._finish(reminder, state, late=late, how=how)
+        except sqlite3.Error:
+            log.warning("reminder %d: its outcome could not be written yet", reminder.id)
+        else:
+            self._said.pop(reminder.id, None)
 
     async def _finish(
         self, reminder: Reminder, state: State, *, late: float, how: str | None = None

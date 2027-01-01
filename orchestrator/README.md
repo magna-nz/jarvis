@@ -151,7 +151,7 @@ spoken in a room. `?state=missed` lists what was missed, with its words.
 | Variable | Default | |
 |---|---|---|
 | `REMINDERS_FILE` | `reminders.db` | Made when it is not there. A database that is not reminders is refused |
-| `REMINDER_LATE_SECONDS` | `3600` | Later than this, a reminder is missed, not spoken |
+| `REMINDER_LATE_SECONDS` | `3600` | Later than this, a reminder is missed, not spoken. At least 60 |
 | `REMINDER_RETRY_SECONDS` | `30` | Before a failed delivery is tried again |
 | `MAX_REMINDERS` | `200` | Reminders that may be waiting at once |
 | `HA_URL` | empty | Home Assistant's address, e.g. `http://localhost:8123` |

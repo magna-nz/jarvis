@@ -188,7 +188,7 @@ def test_some_other_database_is_refused_and_left_as_it_was(tmp_path, schema):
     assert path.read_bytes() == before
 
 
-@pytest.mark.parametrize("nowhere", [":memory:", " :memory:", ":temp:"])
+@pytest.mark.parametrize("nowhere", [":memory:", " :memory:", ":temp:", "", "  "])
 def test_a_store_that_would_keep_nothing_is_refused(nowhere):
     with pytest.raises(ReminderStoreError, match="not the path of a file"):
         ReminderStore(nowhere)
@@ -554,3 +554,52 @@ async def test_the_scheduler_survives_a_deliverer_that_breaks(store, caplog):
     finally:
         await scheduler.stop()
     assert "the delivery broke (RuntimeError)" in caplog.text
+
+
+async def test_a_reminder_that_was_said_but_could_not_be_recorded_is_not_said_again(store):
+    clock, out = Clock(), Recorder()
+    first = store.add("first", SIX, now=NOW)
+    second = store.add("second", SIX, now=NOW)
+    scheduler = Scheduler(store, out, clock=clock, monotonic=clock)
+    clock.now = SIX + 1
+    finish, failures = store.finish, [first.id]
+
+    def finish_failing_once(reminder_id, *args, **kwargs):
+        if reminder_id in failures:
+            failures.remove(reminder_id)
+            raise sqlite3.OperationalError("disk I/O error")
+        return finish(reminder_id, *args, **kwargs)
+
+    store.finish = finish_failing_once
+    # The second is still delivered in the same pass.
+    await scheduler.fire_due()
+    assert [said[0] for said in out.said] == [first.id, second.id]
+    assert store.get(first.id).state == "pending"
+    await scheduler.fire_due()
+    assert [said[0] for said in out.said] == [first.id, second.id]
+    assert (store.get(first.id).state, store.get(first.id).how) == ("delivered", "announced")
+
+
+async def test_the_scheduler_survives_a_store_that_fails_for_a_while(store, caplog):
+    import time
+
+    out, due, failures = Recorder(), store.due, [RuntimeError("no"), sqlite3.OperationalError("no")]
+
+    def due_failing_twice(now):
+        if failures:
+            raise failures.pop()
+        return due(now)
+
+    store.due = due_failing_twice
+    store.add("ring Mum", time.time() + 0.05, now=time.time())
+    scheduler = Scheduler(store, out, retry_seconds=0.1)
+    scheduler.start()
+    try:
+        for _ in range(100):
+            if out.said:
+                break
+            await asyncio.sleep(0.05)
+        assert len(out.said) == 1
+    finally:
+        await scheduler.stop()
+    assert caplog.text.count("the reminder scheduler failed") == 2
