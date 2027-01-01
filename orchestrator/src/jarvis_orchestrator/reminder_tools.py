@@ -128,11 +128,15 @@ def build_server(
             more = len(reminders) - _LIST_AT_MOST
             parts.append(f"{count} waiting: {shown}{f'; and {more} more' if more > 0 else ''}.")
         since = now().timestamp() - _MENTION_MISSED_SECONDS
-        missed = [
-            r
-            for r in await listed("missed")
-            if datetime.fromisoformat(r["due"]).timestamp() >= since
-        ]
+        try:
+            missed = [
+                r
+                for r in await listed("missed")
+                if datetime.fromisoformat(r["due"]).timestamp() >= since
+            ]
+        except (ToolError, KeyError, TypeError, ValueError):
+            # What is waiting was read; that is still worth saying.
+            missed = []
         if missed:
             parts.append(
                 "Missed while Jarvis was off: "
@@ -173,7 +177,7 @@ def build_server(
     return server
 
 
-_FILLER = {"the", "a", "an", "to", "my", "me", "for", "about", "one", "that", "reminder", "of"}
+_FILLER = {"the", "a", "an", "to", "my", "me", "for", "about", "that", "reminder", "of"}
 
 
 def _words(text: str) -> set[str]:
@@ -184,20 +188,28 @@ def _words(text: str) -> set[str]:
 def _means_all(about: str) -> bool:
     """Only when it says so: "all", "every one", "all of my reminders"."""
     words = set(re.findall(r"[^\W_]+", about.lower()))
-    return bool(words & {"all", "every", "everything"}) and words <= _FILLER | {
-        "all", "every", "everything", "reminders", "them", "ones",
+    return bool(words & {"all", "every"}) and words <= _FILLER | {
+        "all", "every", "one", "reminders", "them", "ones",
     }  # fmt: skip
 
 
 def _all_in(wanted: set[str], words: set[str]) -> bool:
     """Every word asked for is in the reminder: the same word, or the same
-    word with another ending ("feeding" for "feed")."""
+    word with another ending ("feeding" for "feed", "bins" for "bin")."""
     return all(any(_same_word(want, word) for word in words) for want in wanted)
+
+
+_ENDINGS = ("s", "es", "ed", "d", "ing")
 
 
 def _same_word(a: str, b: str) -> bool:
     short, long = sorted((a, b), key=len)
-    return a == b or (len(short) >= 4 and long.startswith(short))
+    if a == b:
+        return True
+    if len(short) < 3:
+        return False
+    # "feed" and "feeding"; "ring" and "rings"; "bake" and "baking".
+    return any(long in (short + end, short.removesuffix("e") + end) for end in _ENDINGS)
 
 
 def _what(text: str) -> str:

@@ -158,7 +158,11 @@ async def test_cancelling_what_is_not_clear_changes_nothing(tools, service):
         # Shares a word with one of them, and means neither.
         "ring Dad",
         "call Mum",
+        # Begins like a word of one of them, and is another word.
+        "ringtone",
+        "Mummy",
         # Not a request for all of them.
+        "everything",
         "reminder",
         "them",
         "the reminder",
@@ -168,6 +172,29 @@ async def test_cancelling_what_is_not_clear_changes_nothing(tools, service):
         text, failed = await call(tools, "cancel", about=unclear)
         assert failed and "nothing was cancelled" in text, (unclear, text)
     assert len(reminders(service)) == 2
+
+
+async def test_a_number_in_the_words_is_part_of_what_is_meant(tools, service):
+    await call(tools, "create", text="pick up parcel two", in_minutes=5)
+    text, failed = await call(tools, "cancel", about="pick up parcel one")
+    assert failed and "nothing was cancelled" in text
+    assert len(reminders(service)) == 1
+
+
+@pytest.mark.parametrize(
+    ("kept", "about"),
+    [
+        ("feed the cat", "feeding the cat"),
+        ("put the bins out", "the bin"),
+        ("bake bread", "baking"),
+    ],
+)
+async def test_another_ending_of_the_same_word_still_finds_it(tools, service, kept, about):
+    await call(tools, "create", text=kept, in_minutes=5)
+    await call(tools, "create", text="ring Mum", in_minutes=6)
+    text, failed = await call(tools, "cancel", about=about)
+    assert not failed, text
+    assert [r["text"] for r in reminders(service)] == ["ring Mum"]
 
 
 async def test_cancelling_all(tools, service):

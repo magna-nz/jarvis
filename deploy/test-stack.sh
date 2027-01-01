@@ -193,8 +193,6 @@ grep -q '^\[servers\.home-assistant\]' "$TOOLS_FILE" && ok "the orchestrator's t
   || die "tools.toml was not written"
 grep -q '^\[servers\.reminders\]' "$TOOLS_FILE" && grep -q '^command = "jarvis-tool-reminders"$' "$TOOLS_FILE" \
   && ok "the reminders tool is in it" || die "tools.toml does not have the reminders tool"
-"$here/../orchestrator/.venv/bin/python" -c 'import sys, tomllib; tomllib.load(open(sys.argv[1], "rb"))' "$TOOLS_FILE" \
-  && ok "and the file is valid" || die "tools.toml is not valid TOML"
 tools_before=$(cksum <"$TOOLS_FILE")
 grep -qF "/api/mcp/assist" "$TOOLS_FILE" && ok "it uses only the part of the tool server for exposed devices" \
   || die "tools.toml does not point at the Assist tools"
@@ -294,6 +292,8 @@ ollama_port=$(grep -E '^OLLAMA_PORT=' .env | cut -d= -f2-)
 # neither orchestrator/.env nor orchestrator/tools.toml: the test must not
 # start the tool servers, or use the LLM address, of a real setup.
 ( cd "$here/../orchestrator" && uv sync --quiet ) || die "uv could not prepare the orchestrator"
+"$here/../orchestrator/.venv/bin/python" -c 'import sys, tomllib; tomllib.load(open(sys.argv[1], "rb"))' "$TOOLS_FILE" \
+  && ok "the tool list setup wrote is valid" || die "tools.toml is not valid TOML"
 start_orchestrator() {
   ( cd "$work/orchestrator-run" && exec env \
       ORCHESTRATOR_HOST="$ORCHESTRATOR_HOST" ORCHESTRATOR_PORT="$ORCHESTRATOR_PORT" \

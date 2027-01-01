@@ -102,6 +102,10 @@ def _resolve(now: datetime, time_said: str, day_said: str, in_minutes: int) -> d
     if half is None and half_of_day and 1 <= hour <= 12:
         # "Tomorrow morning at six", "tonight at nine".
         half = half_of_day
+    elif half_of_day and time_said:
+        hour24 = _on_24_hour_clock(hour, half) if half else hour
+        if (hour24 < 12) != (half_of_day == "am"):
+            raise WhenError("The time and the day do not agree about morning or evening.")
 
     if half is not None:
         # The hour on a twenty-four hour clock is known.
@@ -150,10 +154,11 @@ def _time(said: str) -> tuple[int, int, str | None]:
     if not text.isascii() or len(text) > 40:
         raise bad
     # "6.30" is half past six; other full stops are the ones in "p.m.".
-    text = re.sub(r"(?<=\d)\.(?=\d\d\b)", ":", text)
+    text = re.sub(r"(?<=\d)\.(?=\d\d(?!\d))", ":", text)
     text = re.sub(r"(?<=[a-z])\.", "", text).replace(",", " ")
     text = " ".join(re.sub(r"(?<=[a-z])-(?=[a-z])", " ", text).split())
-    # Which half of the day, before "at" is taken out of "at night".
+    text = " ".join(re.sub(r"\b(o'?clock|sharp)\b", " ", text).split())
+    # Which half of the day, before "at" is taken off the front.
     half = None
     for words, which in ((_AM, "am"), (_PM, "pm")):
         for phrase in words:
@@ -161,7 +166,8 @@ def _time(said: str) -> tuple[int, int, str | None]:
             if match and half is None:
                 half = which
                 text = text[: match.start()].strip()
-    text = " ".join(re.sub(r"\b(at|around|about|o'?clock|sharp)\b", " ", text).split())
+    # Only in front: "6 at 10" is not a time.
+    text = re.sub(r"^(at|around|about) ", "", text).strip()
     if text in ("noon", "midday", "12 noon"):
         if half == "am":
             raise bad
@@ -180,9 +186,6 @@ def _time(said: str) -> tuple[int, int, str | None]:
         named = _hour_word(match[1])
         if named is not None:
             hour, minute = (named - 2) % 12 + 1, 45
-            if named == 12 and half is not None:
-                # A quarter to noon is in the morning, a quarter to midnight at night.
-                half = "am" if half == "pm" else "pm"
     elif match := re.fullmatch(r"([a-z0-9]+)(?: ([a-z ]+))?", text):
         hour = _hour_word(match[1])
         minute = 0 if match[2] is None else _MINUTES.get(match[2])
