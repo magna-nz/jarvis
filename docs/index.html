@@ -45,7 +45,7 @@
 <h2>Introduction <a class="anchor" href="#introduction" aria-label="Link to this section">#</a></h2>
 <p class="lede">Talk to a puck in any room; a local LLM on your own PC answers, and can act.</p>
 
-<div class="note"><p><strong>Design only.</strong> Nothing described here is built yet. This site shows how the system is meant to fit together; the <a href="https://github.com/magna-nz/jarvis/blob/main/SPEC.md">spec</a> has the detail.</p></div>
+<div class="note"><p><strong>Early build.</strong> The platform is running: Home Assistant, Whisper, Piper and a local LLM, set up by one command, answer a typed question. The orchestrator, the tools and the room hardware are designed but not built; see the <a href="#roadmap">roadmap</a>. The <a href="https://github.com/magna-nz/jarvis/blob/main/SPEC.md">spec</a> has the detail.</p></div>
 
 <p>Jarvis is a voice assistant that runs entirely on your home network. A small microphone puck sits in each room. When it hears the wake word it streams what you say to an always-on PC, which transcribes it, hands the text to a local LLM that can call tools, and speaks the reply back in the room you asked from.</p>
 
@@ -380,9 +380,18 @@ sequenceDiagram
 <p>The server will be a PC with an RTX 3080 Ti. Its 12 GB of video memory holds Whisper, Piper and a mid-sized LLM together. Every part is a network service with its own address, so no part assumes another is on the same machine.</p>
 
 <h3>What runs today</h3>
-<p>The platform is up on the development Mac. One command, <code>docker compose up -d</code> in <code>deploy/</code>, starts Home Assistant, Whisper and Piper. Ollama runs natively beside them, because a container on a Mac cannot use the GPU, and Home Assistant reaches it by the name <code>ollama.internal</code>. Whisper runs in its container on the CPU for now. Home Assistant's demo devices stand in for real ones. The steps are in <a href="https://github.com/magna-nz/jarvis/blob/main/deploy/README.md"><code>deploy/README.md</code></a>.</p>
+<p>The platform is up on the development Mac. Home Assistant, Whisper and Piper run in containers. Ollama runs natively beside them, because a container on a Mac cannot use the GPU, and Home Assistant reaches it by the name <code>ollama.internal</code>. Whisper runs on the CPU for now. Home Assistant's demo devices stand in for real ones.</p>
 
-<p>A new machine is set up with one command, <code>./setup.sh</code>. It checks Docker and Ollama, pulls the model, starts the containers, and tests that each part can reach the parts it talks to, logging every check with its time. It then configures Home Assistant through its API: your account, the Whisper, Piper and Ollama connections and the voice pipeline, ending with a typed question to prove the path. A second script, <code>move-state.sh</code>, carries an existing Home Assistant's setup and history to another machine as one file.</p>
+<p>A question typed into Home Assistant's Assist box is answered by the local model. It goes through Home Assistant's stock pipeline straight to Ollama; the orchestrator that will sit between them is the next thing built.</p>
+
+<h3>Setting up a machine</h3>
+<p>One command, <code>./setup.sh</code> in <code>deploy/</code>, does all of it:</p>
+<ol>
+<li><strong>Starts the services.</strong> It checks Docker and Ollama, pulls the model and starts the containers.</li>
+<li><strong>Checks the network.</strong> Each part is tested against the parts it talks to, including from inside the Home Assistant container. Every check is logged with its time, the address that answered and how long it took, so a blocked route shows up by name.</li>
+<li><strong>Configures Home Assistant</strong> through its API: the account, the Whisper, Piper and Ollama connections, and the <code>Jarvis</code> voice pipeline. It ends by asking a question through the pipeline to prove the whole path.</li>
+</ol>
+<p>It is safe to run again. A second script, <code>move-state.sh</code>, carries an existing Home Assistant's setup and history to another machine as one file. The detail is in <a href="https://github.com/magna-nz/jarvis/blob/main/deploy/README.md"><code>deploy/README.md</code></a>.</p>
 
 <div class="table-wrap"><table><thead><tr><th>Service</th><th>Port</th><th>Runs</th><th>Uses the GPU</th><th>Status</th></tr></thead><tbody>
 <tr><td>Home Assistant</td><td class="num">8123</td><td>Docker</td><td>No</td><td>Running</td></tr>
@@ -424,16 +433,17 @@ OLLAMA_HOST_IP=192.168.1.20</code></pre></div>
 <div class="prose">
 <div class="eyebrow">Build order</div>
 <h2>Roadmap <a class="anchor" href="#roadmap" aria-label="Link to this section">#</a></h2>
-<p class="lede">Each phase ends with something that works and can be lived with.</p>
+<p class="lede">Built in slices. Each one ends with something that works and can be lived with.</p>
 
-<div class="table-wrap"><table><thead><tr><th>Phase</th><th>What gets built</th><th>Done when</th></tr></thead><tbody>
-<tr><td><strong>0. Bench</strong></td><td>Home Assistant, Whisper, Piper and Ollama on the PC, tested from a browser.</td><td>A typed and a spoken question both get a spoken answer.</td></tr>
-<tr><td><strong>1. One room</strong></td><td>One puck on the stock pipeline.</td><td>Questions and timers work from across the room.</td></tr>
-<tr><td><strong>2. Own brain</strong></td><td>The orchestrator, the Jarvis agent, the <code>home-assistant</code> tools.</td><td>A device is controlled by voice through the orchestrator, with timings logged.</td></tr>
-<tr><td><strong>3. Music</strong></td><td>Music Assistant, Spotify, the <code>music</code> tool, a powered speaker.</td><td>"Play some jazz" plays in the room and "stop" is heard over it.</td></tr>
-<tr><td><strong>4. Whole house</strong></td><td>More pucks; reminders and announcements.</td><td>A reminder set in one room can be delivered in another.</td></tr>
-<tr><td><strong>5. Later</strong></td><td>Mac migration, memory across conversations, a push-to-talk phone app.</td><td>To be specified.</td></tr>
+<div class="table-wrap"><table><thead><tr><th>Slice</th><th>What gets built</th><th>Done when</th></tr></thead><tbody>
+<tr><td><strong>1. Typed end to end</strong><br><em>In progress</em></td><td>The platform, the orchestrator, tool calling, the Jarvis agent for Home Assistant, timings and logs.</td><td>A typed question is answered through the orchestrator, and a typed request switches a demo light.</td></tr>
+<tr><td><strong>2. Reminders and model choice</strong><br><em>Planned</em></td><td>The scheduler and its storage; tests that pick the LLM.</td><td>A reminder survives a restart and fires, and one model is chosen with its accuracy and speed written down.</td></tr>
+<tr><td><strong>3. First room</strong><br><em>Waiting for the puck</em></td><td>One puck; spoken questions, a real device, spoken reminders, timers.</td><td>A spoken question from across the room is answered inside the latency target.</td></tr>
+<tr><td><strong>4. Music</strong><br><em>Waiting for the puck and a speaker</em></td><td>Music Assistant, Spotify, the <code>music</code> tool, a powered speaker.</td><td>"Play some jazz" plays in the room and "stop" is heard over it.</td></tr>
+<tr><td><strong>5. Whole house</strong><br><em>Later</em></td><td>More pucks; follow-up without the wake word.</td><td>Each request acts in its own room.</td></tr>
+<tr><td><strong>6. Later</strong><br><em>Not planned</em></td><td>Knowledge tools, memory across conversations, Mac migration, a push-to-talk phone app.</td><td>To be specified.</td></tr>
 </tbody></table></div>
+<p>Slice 1 is in progress: the platform is built and the orchestrator is next. The work behind each slice is tracked in <a href="https://github.com/magna-nz/jarvis/blob/main/FEATURES.md"><code>FEATURES.md</code></a> and the GitHub issues.</p>
 </div>
 <div class="rail"></div>
 </div>

@@ -48,7 +48,25 @@ sub-issues when it becomes the next one, not earlier.
 
 ## Build and test
 
-Nothing is built yet. Add the commands here when slice 1 creates them.
+The platform is in `deploy/`; [deploy/README.md](deploy/README.md) has the
+detail. There is no application code or test suite yet. Add their commands
+here when the orchestrator creates them.
+
+```bash
+cd deploy
+./setup.sh                      # bring everything up and configure Home Assistant; safe to re-run
+SKIP_CONFIGURE=1 ./setup.sh     # services and network checks only, no account needed
+docker compose ps               # what is running
+./move-state.sh export          # pack Home Assistant's state into one archive
+```
+
+- `setup.sh` asks for the Home Assistant account at a terminal. Without one,
+  set `HA_USERNAME` and `HA_PASSWORD`, or it skips the configuration step.
+- To test a change to the scripts without touching the running stack, copy
+  `deploy/` elsewhere, change the three ports in its `.env`, and run with
+  `COMPOSE_PROJECT_NAME=jarvis-test`. Remove it with `docker compose down -v`.
+- `configure-ha.py` uses the calls Home Assistant's own pages make. Re-test it
+  after changing `HA_IMAGE`.
 
 ## Docs site
 
