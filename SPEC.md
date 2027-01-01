@@ -1,6 +1,7 @@
 # Jarvis specification
 
-Status: draft. Nothing is built. Items marked **(verify)** are assumptions that
+Status: draft. The platform and the orchestrator's core are built; the rest is
+design. Items marked **(verify)** are assumptions that
 have not been tested and are tracked in [Open questions](#11-open-questions).
 
 ## 1. Summary
@@ -120,7 +121,8 @@ are forgotten after five minutes without a request (`SESSION_IDLE_SECONDS`).
 
 A request that is not valid gets a 422 and the LLM is not called. If the LLM
 cannot be reached or does not answer in time the response is a 503; if it
-answers with an error or nothing usable, a 502. Both carry
+answers with an error or nothing usable, a 502. A 503 is also the answer when
+every conversation allowed is in the middle of a turn. Every error carries
 `{"error": "<code>", "message": "<what happened>"}`, and a failed turn is not
 added to the conversation, so the same thing can be asked again.
 
@@ -232,7 +234,8 @@ its own address, so moving a part means changing a host name.
 
 Every address, port and image version is in `deploy/.env`. Home Assistant
 reaches Ollama by the name `ollama.internal`, which the compose file points at
-whatever `OLLAMA_HOST_IP` says, so moving Ollama changes one line. The name has
+whatever `OLLAMA_HOST_IP` says, so moving Ollama changes one line there and one,
+`LLM_BASE_URL`, in the orchestrator's own configuration. The name has
 to end in `.internal`: an Ollama listening only on its own machine refuses
 requests addressed to a name it does not recognise.
 

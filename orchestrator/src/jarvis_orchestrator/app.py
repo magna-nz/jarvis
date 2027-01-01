@@ -6,12 +6,13 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .config import Settings
 from .llm import LLM, LLMError, LLMUnavailable, OpenAICompatibleLLM
-from .sessions import SessionStore
+from .sessions import SessionsFull, SessionStore
 from .turn import Orchestrator
 
 log = logging.getLogger(__name__)
@@ -27,6 +28,18 @@ class ConverseRequest(BaseModel):
     room: str | None = Field(default=None, max_length=100)
     language: str = Field(default="en", max_length=20)
 
+    @field_validator("text", "session_id", "satellite_id", "room", "language")
+    @classmethod
+    def _is_text(cls, value: str | None) -> str | None:
+        # JSON can carry half of a surrogate pair, which is not text: it
+        # cannot be sent to the LLM or back to the caller.
+        if value is not None:
+            try:
+                value.encode("utf-8")
+            except UnicodeEncodeError:
+                raise ValueError("must be valid text") from None
+        return value
+
     @field_validator("text")
     @classmethod
     def _text_is_said(cls, value: str) -> str:
@@ -35,7 +48,13 @@ class ConverseRequest(BaseModel):
             raise ValueError("must not be empty")
         return value
 
-    @field_validator("session_id", "satellite_id", "room")
+    @field_validator("session_id")
+    @classmethod
+    def _blank_session_is_absent(cls, value: str | None) -> str | None:
+        # Not trimmed: an id belongs to the caller and is matched exactly.
+        return value if value and value.strip() else None
+
+    @field_validator("satellite_id", "room")
     @classmethod
     def _blank_is_absent(cls, value: str | None) -> str | None:
         value = value.strip() if value else None
@@ -84,6 +103,15 @@ def create_app(
 
     app = FastAPI(title="Jarvis orchestrator", lifespan=lifespan)
 
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request: Request, error: RequestValidationError) -> JSONResponse:
+        # Only the field and the reason: the rejected value itself may not be
+        # something JSON can carry back.
+        first = error.errors()[0]
+        where = ".".join(str(part) for part in first.get("loc", ()) if part != "body")
+        reason = str(first.get("msg", "not valid")).removeprefix("Value error, ")
+        return _error(422, "invalid_request", f"{where}: {reason}" if where else reason)
+
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:
         """Says the service is up. It does not call the LLM."""
@@ -100,6 +128,9 @@ def create_app(
             result = await orchestrator.converse(
                 body.text, session_id=body.session_id, room=body.room
             )
+        except SessionsFull:
+            log.warning("no room for another conversation")
+            return _error(503, "busy", "too many conversations are in progress; try again")
         except LLMUnavailable as error:
             log.warning("LLM unavailable: %s", error)
             return _error(503, "llm_unavailable", str(error))

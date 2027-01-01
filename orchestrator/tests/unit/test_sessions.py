@@ -104,11 +104,13 @@ def test_the_longest_idle_session_is_dropped_when_full():
 async def test_a_session_in_the_middle_of_a_turn_does_not_expire():
     clock = Clock()
     sessions = store(clock, idle_seconds=300)
-    session = sessions.open("abc")
-    sessions.record(session, "hello", "hi")
-    async with session.lock:
+    async with sessions.use("abc") as session:
+        sessions.record(session, "hello", "hi")
         clock.now += 1000
         assert sessions.open("abc") is session
+    # Finishing a turn counts as use, so the idle period starts from here.
+    clock.now += 299
+    assert sessions.open("abc") is session
 
 
 async def test_the_lock_lets_one_turn_through_at_a_time():

@@ -4,6 +4,7 @@ Every value has a default that works with everything on one machine, so the
 orchestrator starts with no configuration at all next to a local Ollama.
 """
 
+import httpx
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -21,7 +22,7 @@ class Settings(BaseSettings):
     llm_model: str = "qwen3:8b"
     # Ollama ignores the key; a hosted or proxied endpoint may want one.
     llm_api_key: str = ""
-    llm_timeout_seconds: float = Field(default=60.0, gt=0)
+    llm_timeout_seconds: float = Field(default=60.0, gt=0, allow_inf_nan=False)
     # How much a reasoning model thinks before it answers, sent as the API's
     # standard reasoning_effort. "none" turns thinking off, which a spoken
     # reply needs: measured on qwen3:8b, a one-sentence answer takes under a
@@ -30,7 +31,7 @@ class Settings(BaseSettings):
     llm_reasoning_effort: str = "none"
 
     # A session is forgotten after this long with no request.
-    session_idle_seconds: float = Field(default=300.0, gt=0)
+    session_idle_seconds: float = Field(default=300.0, gt=0, allow_inf_nan=False)
     # Past exchanges kept per session; older ones are dropped first.
     session_max_exchanges: int = Field(default=10, ge=1)
     # Sessions held at once; the longest idle is dropped to make room.
@@ -45,6 +46,12 @@ class Settings(BaseSettings):
         value = value.strip().rstrip("/")
         if not value.startswith(("http://", "https://")):
             raise ValueError("must start with http:// or https://")
+        try:
+            host = httpx.URL(value).host
+        except httpx.InvalidURL as error:
+            raise ValueError(f"is not a usable address: {error}") from error
+        if not host:
+            raise ValueError("must name a host")
         return value
 
     @field_validator("llm_reasoning_effort")

@@ -30,13 +30,19 @@ def build_system_prompt(*, room: str | None, now: datetime) -> str:
     lines = [SYSTEM_PROMPT, "", "Context:"]
     # now.day rather than %-d, which Windows does not have.
     lines.append(f"- It is {now:%A} {now.day} {now:%B %Y}, {now:%H:%M}.")
-    if room:
-        lines.append(f"- The person is speaking to you from the {_plain(room)}.")
+    place = _plain(room) if room else ""
+    if place:
+        lines.append(f"- The person is speaking to you from the {place}.")
     return "\n".join(lines)
 
 
 def _plain(value: str) -> str:
-    """Room names come from Home Assistant, not the LLM, but they are still
-    text from outside going into a prompt: keep them to one short plain line."""
-    cleaned = " ".join(value.replace("_", " ").split())
-    return cleaned[:60]
+    """A room name reduced to a few plain words.
+
+    Room names come from Home Assistant, not the LLM, but they are still text
+    from outside going into the system prompt. Only letters, digits, spaces,
+    hyphens and apostrophes survive, and only the first forty characters, so a
+    name cannot carry punctuation, line breaks or markup into the prompt.
+    """
+    kept = "".join(c if c.isalnum() or c in "-'" else " " for c in value)
+    return " ".join(kept.split())[:40].strip()

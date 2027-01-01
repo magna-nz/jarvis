@@ -26,14 +26,20 @@ pytestmark = pytest.mark.live
 @pytest.fixture(scope="module")
 def settings() -> Settings:
     settings = Settings()
+    headers = {"Authorization": f"Bearer {settings.llm_api_key}"} if settings.llm_api_key else {}
     try:
-        response = httpx.get(f"{settings.llm_base_url}/models", timeout=5)
-        response.raise_for_status()
-        models = [m["id"] for m in response.json()["data"]]
-    except (httpx.HTTPError, KeyError, ValueError) as error:
+        response = httpx.get(f"{settings.llm_base_url}/models", headers=headers, timeout=5)
+    except httpx.HTTPError as error:
         pytest.skip(f"no LLM at {settings.llm_base_url}: {error}")
-    if settings.llm_model not in models:
-        pytest.skip(f"the LLM at {settings.llm_base_url} does not have {settings.llm_model}")
+    # Listing models is optional in this API. Where a server does list them,
+    # a missing model is worth a clear skip; otherwise the tests find out.
+    if response.status_code == 200:
+        try:
+            models = [m["id"] for m in response.json()["data"]]
+        except (KeyError, TypeError, ValueError):
+            models = None
+        if models is not None and settings.llm_model not in models:
+            pytest.skip(f"the LLM at {settings.llm_base_url} does not have {settings.llm_model}")
     return settings
 
 

@@ -50,7 +50,11 @@ conversation. A conversation is forgotten after five minutes with no request.
 | 502 | The LLM answered, but with an error or nothing usable. |
 | 503 | The LLM could not be reached, or did not answer in time. |
 
-Errors carry `{"error": "<code>", "message": "<what happened>"}`. A failed turn
+A 503 is also the answer when every conversation allowed is in the middle of
+a turn (`"error": "busy"`).
+
+Every error, 422 included, carries
+`{"error": "<code>", "message": "<what happened>"}`. A failed turn
 is not added to the conversation, so the same question can simply be asked
 again.
 
@@ -72,6 +76,14 @@ Environment variables, or a `.env` file in this directory (copy
 | `LLM_REASONING_EFFORT` | `none` | See below |
 | `SESSION_IDLE_SECONDS` | `300` | |
 | `SESSION_MAX_EXCHANGES` | `10` | Past exchanges sent to the LLM |
+| `SESSION_MAX_COUNT` | `1000` | Conversations held at once; the longest idle is dropped to make room |
+| `MAX_TEXT_LENGTH` | `2000` | Longest `text` accepted, in characters |
+
+`LLM_TIMEOUT_SECONDS` is a limit on the whole answer, not on each read.
+
+The platform's `deploy/.env` and this configuration are separate. Moving the
+model to another machine means changing `OLLAMA_HOST_IP` there for Home
+Assistant **and** `LLM_BASE_URL` here.
 
 **Reasoning is off by default.** `qwen3` thinks before it answers unless told
 not to. Measured here, a one-sentence answer takes about 0.8 seconds with

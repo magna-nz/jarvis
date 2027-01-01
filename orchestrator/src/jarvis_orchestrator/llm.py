@@ -4,12 +4,18 @@ Nothing here may depend on Ollama: any server that speaks
 POST {base_url}/chat/completions must work (SPEC.md, section 5.2).
 """
 
+import asyncio
+import json
 from typing import Protocol
 
 import httpx
 
 # One chat message, as the API takes it: {"role": ..., "content": ...}.
 Message = dict[str, str]
+
+# The most an answer may be, as sent. A spoken reply is a few hundred bytes;
+# this only stops a broken server from filling memory.
+MAX_RESPONSE_BYTES = 1_000_000
 
 
 class LLMError(Exception):
@@ -39,6 +45,7 @@ class OpenAICompatibleLLM:
     ) -> None:
         self.model = model
         self.reasoning_effort = reasoning_effort
+        self._timeout_seconds = timeout_seconds
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self._client = httpx.AsyncClient(
             base_url=base_url.rstrip("/") + "/",
@@ -55,21 +62,43 @@ class OpenAICompatibleLLM:
         if self.reasoning_effort:
             body["reasoning_effort"] = self.reasoning_effort
         try:
-            response = await self._client.post("chat/completions", json=body)
-        except httpx.TimeoutException as error:
+            # httpx's own timeout is per read, so a server that drips bytes
+            # would never trip it. This one covers the whole answer.
+            async with asyncio.timeout(self._timeout_seconds):
+                status, raw = await self._post(body)
+        except (TimeoutError, httpx.TimeoutException) as error:
             raise LLMUnavailable(
-                f"the LLM did not answer in time ({type(error).__name__})"
+                f"the LLM did not answer within {self._timeout_seconds:g} seconds"
             ) from error
         except httpx.HTTPError as error:
             raise LLMUnavailable(f"the LLM could not be reached: {error}") from error
 
-        if response.status_code != 200:
-            detail = response.text.strip().replace("\n", " ")[:200]
-            raise LLMError(f"the LLM answered HTTP {response.status_code}: {detail}")
+        if status != 200:
+            detail = " ".join(raw[:400].decode("utf-8", "replace").split())[:200]
+            raise LLMError(f"the LLM answered HTTP {status}: {detail}")
         try:
-            content = response.json()["choices"][0]["message"]["content"]
-        except (ValueError, KeyError, IndexError, TypeError) as error:
+            content = json.loads(raw)["choices"][0]["message"]["content"]
+        except (ValueError, KeyError, IndexError, TypeError, RecursionError) as error:
             raise LLMError("the LLM's answer was not a chat completion") from error
         if not isinstance(content, str) or not content.strip():
             raise LLMError("the LLM's answer had no text")
+        try:
+            content.encode("utf-8")
+        except UnicodeEncodeError as error:
+            # A lone surrogate: it could be neither sent back to the caller
+            # nor sent to the LLM again as history.
+            raise LLMError("the LLM's answer was not valid text") from error
         return content
+
+    async def _post(self, body: dict[str, object]) -> tuple[int, bytes]:
+        async with self._client.stream("POST", "chat/completions", json=body) as response:
+            chunks: list[bytes] = []
+            size = 0
+            async for chunk in response.aiter_bytes():
+                size += len(chunk)
+                if size > MAX_RESPONSE_BYTES:
+                    raise LLMError(
+                        f"the LLM's answer was too large (over {MAX_RESPONSE_BYTES} bytes)"
+                    )
+                chunks.append(chunk)
+            return response.status_code, b"".join(chunks)

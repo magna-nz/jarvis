@@ -82,11 +82,11 @@ def test_separate_sessions_stay_separate(jarvis, llm_server):
 
 def test_a_session_is_forgotten_after_the_idle_period(llm_server):
     fake, url = llm_server
-    for jarvis in orchestrator(url, session_idle_seconds=0.3):
+    for jarvis in orchestrator(url, session_idle_seconds=1.0):
         jarvis.post("/v1/converse", json={"text": "remember this", "session_id": "s"})
         jarvis.post("/v1/converse", json={"text": "still there?", "session_id": "s"})
         assert len(fake.requests[1]["messages"]) == 4  # system, user, assistant, user
-        time.sleep(0.4)
+        time.sleep(1.2)
         response = jarvis.post("/v1/converse", json={"text": "and now?", "session_id": "s"})
         assert response.json()["session_id"] == "s"
         assert [m["role"] for m in fake.requests[2]["messages"]] == ["system", "user"]
@@ -146,6 +146,9 @@ def test_an_llm_that_is_not_there_is_a_503():
 
 def test_a_bad_request_never_reaches_the_llm(jarvis, llm_server):
     assert jarvis.post("/v1/converse", json={"text": "  "}).status_code == 422
+    missing = jarvis.post("/v1/converse", json={})
+    assert missing.status_code == 422
+    assert missing.json() == {"error": "invalid_request", "message": "text: Field required"}
     assert jarvis.post("/v1/converse", content=b"{nope").status_code == 422
     assert llm_server[0].requests == []
 

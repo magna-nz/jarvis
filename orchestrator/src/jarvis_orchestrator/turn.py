@@ -16,8 +16,8 @@ from .sessions import SessionStore
 
 log = logging.getLogger(__name__)
 
-# Reasoning some models emit before their answer. It is never spoken.
-_THINKING = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+# The tags some models put around their reasoning. It is never spoken.
+_THINK_TAG = re.compile(r"<(/?)think>", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -30,12 +30,30 @@ class TurnResult:
 
 
 def clean_reply(raw: str) -> str:
-    """The text to speak: the model's answer without its reasoning."""
-    text = _THINKING.sub("", raw)
-    # A reasoning block cut off before it closed leaves nothing worth saying.
-    if "<think>" in text.lower():
-        text = text[: text.lower().index("<think>")]
-    return " ".join(text.split())
+    """The text to speak: the model's answer without its reasoning.
+
+    Keeps only what is outside every <think> block. Blocks may nest, a block
+    that never closes hides everything after it, and a closing tag with no
+    opening one means the opening was cut off, so everything before it goes.
+    One pass over the text, whatever it holds.
+    """
+    kept: list[str] = []
+    depth = 0
+    position = 0
+    for tag in _THINK_TAG.finditer(raw):
+        if depth == 0:
+            kept.append(raw[position : tag.start()])
+        if tag.group(1):  # closing
+            if depth == 0:
+                kept.clear()
+            else:
+                depth -= 1
+        else:
+            depth += 1
+        position = tag.end()
+    if depth == 0:
+        kept.append(raw[position:])
+    return " ".join(" ".join(kept).split())
 
 
 class Orchestrator:
@@ -53,13 +71,13 @@ class Orchestrator:
     async def converse(
         self, text: str, *, session_id: str | None = None, room: str | None = None
     ) -> TurnResult:
-        """Answers one utterance. Raises LLMError if the LLM cannot.
+        """Answers one utterance. Raises LLMError if the LLM cannot, and
+        SessionsFull if there is no room for another conversation.
 
         A failed turn leaves the session's history as it was, so the person
         can simply ask again.
         """
-        session = self._sessions.open(session_id)
-        async with session.lock:
+        async with self._sessions.use(session_id) as session:
             messages: list[Message] = [
                 {"role": "system", "content": build_system_prompt(room=room, now=self._now())},
                 *session.history,

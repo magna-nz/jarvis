@@ -428,7 +428,7 @@ sequenceDiagram
 <h3>Moving between the Mac and the PC</h3>
 <ul>
 <li>Every address, port and image version is in one <code>.env</code> file. The compose file hard-codes none of them.</li>
-<li>Parts can move one at a time. The LLM on the Mac with speech on the PC is a valid arrangement: one line, <code>OLLAMA_HOST_IP</code>, changes.</li>
+<li>Parts can move one at a time. The LLM on the Mac with speech on the PC is a valid arrangement: one line, <code>OLLAMA_HOST_IP</code>, changes for Home Assistant, and one, <code>LLM_BASE_URL</code>, for the orchestrator.</li>
 <li>Containers on macOS cannot reach the GPU, so Ollama runs natively there. On the PC, Whisper gets the GPU from an image built for it.</li>
 <li>Home Assistant's account, connections and voice pipeline move as one archive: <code>move-state.sh export</code> on one machine, <code>import</code> on the other.</li>
 <li>The pucks only know Home Assistant's address, so they are unaffected.</li>

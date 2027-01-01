@@ -95,9 +95,9 @@ def free_port() -> int:
 @contextlib.contextmanager
 def serve(app: FastAPI) -> Iterator[str]:
     """Runs an app on a real socket in a background thread; yields its URL."""
-    port = free_port()
+    # Port 0: the system picks a free one, so nothing can take it in between.
     server = uvicorn.Server(
-        uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", lifespan="on")
+        uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning", lifespan="on")
     )
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
@@ -106,6 +106,7 @@ def serve(app: FastAPI) -> Iterator[str]:
         if time.monotonic() > deadline or not thread.is_alive():
             raise RuntimeError("the test server did not start")
         time.sleep(0.01)
+    port = server.servers[0].sockets[0].getsockname()[1]
     try:
         yield f"http://127.0.0.1:{port}"
     finally:

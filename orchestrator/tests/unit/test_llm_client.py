@@ -111,5 +111,5 @@ async def test_a_timeout_means_the_llm_is_unavailable():
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ReadTimeout("too slow")
 
-    with pytest.raises(LLMUnavailable, match="did not answer in time"):
+    with pytest.raises(LLMUnavailable, match="did not answer within"):
         await client(handler).complete(MESSAGES)
