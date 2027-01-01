@@ -48,9 +48,35 @@ sub-issues when it becomes the next one, not earlier.
 
 ## Build and test
 
+### Orchestrator
+
+The orchestrator is a Python package in `orchestrator/`, managed with `uv`;
+[orchestrator/README.md](orchestrator/README.md) has the detail.
+
+```bash
+cd orchestrator
+uv run jarvis-orchestrator      # run it on port 8700; needs Ollama
+uv run pytest                   # unit and integration tests; needs nothing else
+uv run pytest -m live           # the same service against the real LLM; needs Ollama
+uv run ruff check . && uv run ruff format --check .
+```
+
+- Every change to the orchestrator comes with unit tests in `tests/unit` and,
+  where it changes what the service does over HTTP, an integration test in
+  `tests/integration`.
+- `uv run pytest` and the two `ruff` commands must pass before a pull request;
+  the `Tests` workflow runs the same on every pull request.
+- Run `uv run pytest -m live` before a pull request that changes the prompt,
+  the LLM client or the turn loop. A real model's wording varies, so live tests
+  check what must be true of any good answer, never exact text; run a new one
+  ten times before trusting it.
+- Nothing in the orchestrator may depend on Ollama: only the OpenAI-compatible
+  API.
+
+### Platform
+
 The platform is in `deploy/`; [deploy/README.md](deploy/README.md) has the
-detail. There is no application code or test suite yet. Add their commands
-here when the orchestrator creates them.
+detail.
 
 ```bash
 cd deploy

@@ -6,8 +6,10 @@ tools, and speaks the answer back in the room you asked from.
 
 **Status: early build.** The platform runs on a development Mac: Home
 Assistant, Whisper, Piper and a local LLM, set up by one command, answer a
-typed question. The orchestrator, the tools and the room hardware are designed
-but not built.
+typed question. The orchestrator's core is built: it answers a plain question
+through the LLM and keeps a short conversation. It cannot call tools yet and
+Home Assistant does not send it requests yet; those and the room hardware are
+designed but not built.
 
 ```bash
 cd deploy && ./setup.sh
@@ -32,5 +34,6 @@ cd deploy && ./setup.sh
 "PC" is where each part is headed. Until that machine is set up, all of it
 runs on the development Mac.
 
-The orchestrator and the tool servers are the code this repo will hold. The
-rest is existing open-source software, configured.
+The orchestrator and the tool servers are the code this repo holds; the
+orchestrator is in [orchestrator/](orchestrator/README.md). The rest is
+existing open-source software, configured.

@@ -45,7 +45,7 @@
 <h2>Introduction <a class="anchor" href="#introduction" aria-label="Link to this section">#</a></h2>
 <p class="lede">Talk to a puck in any room; a local LLM on your own PC answers, and can act.</p>
 
-<div class="note"><p><strong>Early build.</strong> The platform is running: Home Assistant, Whisper, Piper and a local LLM, set up by one command, answer a typed question. The orchestrator, the tools and the room hardware are designed but not built; see the <a href="#roadmap">roadmap</a>. The <a href="https://github.com/magna-nz/jarvis/blob/main/SPEC.md">spec</a> has the detail.</p></div>
+<div class="note"><p><strong>Early build.</strong> The platform is running: Home Assistant, Whisper, Piper and a local LLM, set up by one command, answer a typed question. The orchestrator's core is built and answers plain questions through the LLM. Tool calling, the link from Home Assistant to the orchestrator and the room hardware are designed but not built; see the <a href="#roadmap">roadmap</a>. The <a href="https://github.com/magna-nz/jarvis/blob/main/SPEC.md">spec</a> has the detail.</p></div>
 
 <p>Jarvis is a voice assistant that runs entirely on your home network. A small microphone puck sits in each room. When it hears the wake word it streams what you say to an always-on PC, which transcribes it, hands the text to a local LLM that can call tools, and speaks the reply back in the room you asked from.</p>
 
@@ -192,6 +192,17 @@ sequenceDiagram
 <li>When it produces words instead of a tool call, that is the reply.</li>
 </ol>
 
+<h3>What is built</h3>
+<p>The core is built, in Python with FastAPI: the endpoint, the LLM client, conversations and the prompt. It answers a plain question and keeps the conversation going when the <code>session_id</code> comes back with the next request. A conversation lives in memory and is forgotten after five minutes of silence.</p>
+<p>Step 3 of the loop is not built, so it cannot do anything yet, only talk. Home Assistant does not send it requests yet either; for now it is reached directly, as in the example beside this.</p>
+<p>The prompt asks for replies written for the ear: one or two short sentences, no lists, no markup. The model's reasoning is switched off, because a spoken answer cannot wait for it. On the current model that is the difference between under one second and over five.</p>
+
+<h3>When the LLM fails</h3>
+<p>If the LLM cannot be reached or is too slow, the orchestrator answers 503; if the LLM returns an error or nothing usable, 502. A failed turn is not added to the conversation, so the same thing can simply be asked again.</p>
+
+<h3>How it is tested</h3>
+<p>Three groups of tests. Unit tests cover each part alone. Integration tests run the real service over real HTTP against a stand-in LLM server, covering follow-ups, expiry, errors, timeouts and several rooms at once. Both run on every pull request. A third group runs the same service against the real model and is run by hand, since it needs one.</p>
+
 <h3>Swapping the model</h3>
 <p>The orchestrator talks to the LLM through the OpenAI-compatible API at an address from configuration. Ollama provides that API on both the PC and the Mac, so moving the model is a one-line change, and nothing in the orchestrator may rely on behaviour specific to one server.</p>
 </div>
@@ -207,7 +218,19 @@ sequenceDiagram
   "session_id": "01JCX4...",
   "continue_listening": false
 }</code></pre></div>
-<p class="rail-note">Proposed contract. <code>continue_listening</code> reopens the microphone when Jarvis has just asked you something.</p></div>
+<p class="rail-note">The contract. Only <code>text</code> is required. <code>continue_listening</code> reopens the microphone when Jarvis has just asked you something; nothing asks yet, so it is always false. The lamp is illustrative: tools are not built.</p>
+<div class="codeblock"><div class="cb-head"><span class="cb-title">try it · works today</span><span class="cb-lang">bash</span></div><pre><code class="language-bash">cd orchestrator
+uv run jarvis-orchestrator
+
+# in another terminal
+curl -s localhost:8700/v1/converse \
+  -H 'content-type: application/json' \
+  -d '{"text": "What is the capital of France?"}'</code></pre></div>
+<div class="codeblock"><div class="cb-head"><span class="cb-title">reply</span><span class="cb-lang">json</span></div><pre><code class="language-json">{
+  "reply": "The capital of France is Paris.",
+  "session_id": "5b1c...",
+  "continue_listening": false
+}</code></pre></div></div>
 </div>
 
 <div class="row row-wide">
@@ -382,7 +405,7 @@ sequenceDiagram
 <h3>What runs today</h3>
 <p>The platform is up on the development Mac. Home Assistant, Whisper and Piper run in containers. Ollama runs natively beside them, because a container on a Mac cannot use the GPU, and Home Assistant reaches it by the name <code>ollama.internal</code>. Whisper runs on the CPU for now. Home Assistant's demo devices stand in for real ones.</p>
 
-<p>A question typed into Home Assistant's Assist box is answered by the local model. It goes through Home Assistant's stock pipeline straight to Ollama; the orchestrator that will sit between them is the next thing built.</p>
+<p>A question typed into Home Assistant's Assist box is answered by the local model. It goes through Home Assistant's stock pipeline straight to Ollama. The orchestrator that will sit between them runs beside the platform and answers the same kind of question when asked directly; connecting Home Assistant to it is a later step in this slice.</p>
 
 <h3>Setting up a machine</h3>
 <p>One command, <code>./setup.sh</code> in <code>deploy/</code>, does all of it:</p>
@@ -398,7 +421,7 @@ sequenceDiagram
 <tr><td>Whisper</td><td class="num">10300</td><td>Docker</td><td>On the PC</td><td>Running</td></tr>
 <tr><td>Piper</td><td class="num">10200</td><td>Docker</td><td>No</td><td>Running</td></tr>
 <tr><td>Ollama</td><td class="num">11434</td><td>Natively</td><td>Yes</td><td>Running</td></tr>
-<tr><td>Orchestrator</td><td class="num">8700</td><td>To be decided</td><td>No</td><td>Not built</td></tr>
+<tr><td>Orchestrator</td><td class="num">8700</td><td>Natively, for now</td><td>No</td><td>Core built; no tools yet</td></tr>
 <tr><td>Music Assistant</td><td class="num">8095</td><td>Docker</td><td>No</td><td>Not built</td></tr>
 </tbody></table></div>
 
@@ -443,7 +466,7 @@ OLLAMA_HOST_IP=192.168.1.20</code></pre></div>
 <tr><td><strong>5. Whole house</strong><br><em>Later</em></td><td>More pucks; follow-up without the wake word.</td><td>Each request acts in its own room.</td></tr>
 <tr><td><strong>6. Later</strong><br><em>Not planned</em></td><td>Knowledge tools, memory across conversations, Mac migration, a push-to-talk phone app.</td><td>To be specified.</td></tr>
 </tbody></table></div>
-<p>Slice 1 is in progress: the platform is built and the orchestrator is next. The work behind each slice is tracked in <a href="https://github.com/magna-nz/jarvis/blob/main/FEATURES.md"><code>FEATURES.md</code></a> and the GitHub issues.</p>
+<p>Slice 1 is in progress: the platform and the orchestrator's core are built. Tool calling is next, then the Jarvis agent that connects Home Assistant to the orchestrator. The work behind each slice is tracked in <a href="https://github.com/magna-nz/jarvis/blob/main/FEATURES.md"><code>FEATURES.md</code></a> and the GitHub issues.</p>
 </div>
 <div class="rail"></div>
 </div>
@@ -461,7 +484,7 @@ OLLAMA_HOST_IP=192.168.1.20</code></pre></div>
 <li><strong>Music Assistant and the puck.</strong> Confirm the puck works as a player, including lowering the music while Jarvis speaks.</li>
 <li><strong>Streaming replies.</strong> Can the Jarvis agent feed partial text into text-to-speech, or must the reply be complete first? This decides whether long answers can meet the latency target.</li>
 <li><strong>Which model.</strong> It has to fit beside Whisper in 12 GB and call tools reliably. That needs a small set of real requests to evaluate against.</li>
-<li><strong>Orchestrator language.</strong> The Jarvis agent must be Python. The orchestrator can be anything with an MCP client and an HTTP server.</li>
+<li><strong>Orchestrator language.</strong> Decided: Python. The Jarvis agent must be Python anyway, and the MCP client library is best supported there.</li>
 <li><strong>Spotify access.</strong> Premium is needed for playback control, and Spotify's developer terms have tightened.</li>
 <li><strong>The PC's operating system.</strong> Windows with WSL2 or Linux changes how the GPU reaches the containers.</li>
 <li><strong>Knowledge beyond the model.</strong> Weather, news and calendar each need a tool. Which come first?</li>

@@ -1,0 +1,119 @@
+"""The HTTP service: POST /v1/converse (SPEC.md, section 5.1)."""
+
+import logging
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from datetime import datetime
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from .config import Settings
+from .llm import LLM, LLMError, LLMUnavailable, OpenAICompatibleLLM
+from .sessions import SessionStore
+from .turn import Orchestrator
+
+log = logging.getLogger(__name__)
+
+
+class ConverseRequest(BaseModel):
+    # Home Assistant may send fields a later version understands.
+    model_config = ConfigDict(extra="ignore")
+
+    text: str
+    session_id: str | None = Field(default=None, max_length=128)
+    satellite_id: str | None = Field(default=None, max_length=200)
+    room: str | None = Field(default=None, max_length=100)
+    language: str = Field(default="en", max_length=20)
+
+    @field_validator("text")
+    @classmethod
+    def _text_is_said(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("must not be empty")
+        return value
+
+    @field_validator("session_id", "satellite_id", "room")
+    @classmethod
+    def _blank_is_absent(cls, value: str | None) -> str | None:
+        value = value.strip() if value else None
+        return value or None
+
+
+class ConverseResponse(BaseModel):
+    reply: str
+    session_id: str
+    continue_listening: bool
+
+
+def create_app(
+    settings: Settings | None = None,
+    *,
+    llm: LLM | None = None,
+    now: Callable[[], datetime] = datetime.now,
+) -> FastAPI:
+    """Builds the service. Tests pass their own LLM; otherwise one is made
+    from the settings and closed when the service stops."""
+    settings = settings or Settings()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        owned = None
+        if llm is None:
+            owned = OpenAICompatibleLLM(
+                settings.llm_base_url,
+                settings.llm_model,
+                api_key=settings.llm_api_key,
+                timeout_seconds=settings.llm_timeout_seconds,
+                reasoning_effort=settings.llm_reasoning_effort,
+            )
+        sessions = SessionStore(
+            idle_seconds=settings.session_idle_seconds,
+            max_exchanges=settings.session_max_exchanges,
+            max_count=settings.session_max_count,
+        )
+        app.state.orchestrator = Orchestrator(llm or owned, sessions, now=now)
+        log.info("orchestrator ready: model=%s at %s", settings.llm_model, settings.llm_base_url)
+        try:
+            yield
+        finally:
+            if owned is not None:
+                await owned.aclose()
+
+    app = FastAPI(title="Jarvis orchestrator", lifespan=lifespan)
+
+    @app.get("/healthz")
+    async def healthz() -> dict[str, str]:
+        """Says the service is up. It does not call the LLM."""
+        return {"status": "ok", "model": settings.llm_model}
+
+    @app.post("/v1/converse", response_model=ConverseResponse)
+    async def converse(body: ConverseRequest, request: Request) -> ConverseResponse | JSONResponse:
+        if len(body.text) > settings.max_text_length:
+            return _error(
+                422, "text_too_long", f"text is longer than {settings.max_text_length} characters"
+            )
+        orchestrator: Orchestrator = request.app.state.orchestrator
+        try:
+            result = await orchestrator.converse(
+                body.text, session_id=body.session_id, room=body.room
+            )
+        except LLMUnavailable as error:
+            log.warning("LLM unavailable: %s", error)
+            return _error(503, "llm_unavailable", str(error))
+        except LLMError as error:
+            log.warning("LLM failed: %s", error)
+            return _error(502, "llm_failed", str(error))
+        return ConverseResponse(
+            reply=result.reply,
+            session_id=result.session_id,
+            continue_listening=result.continue_listening,
+        )
+
+    return app
+
+
+def _error(status: int, code: str, message: str) -> JSONResponse:
+    return JSONResponse(status_code=status, content={"error": code, "message": message})

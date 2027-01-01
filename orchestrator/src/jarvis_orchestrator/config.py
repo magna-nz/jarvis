@@ -1,0 +1,64 @@
+"""Settings, read from the environment and from an optional .env file.
+
+Every value has a default that works with everything on one machine, so the
+orchestrator starts with no configuration at all next to a local Ollama.
+"""
+
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    # Where the orchestrator listens.
+    orchestrator_host: str = "127.0.0.1"
+    orchestrator_port: int = Field(default=8700, ge=1, le=65535)
+
+    # The LLM, through the OpenAI-compatible chat completions API. Moving the
+    # model to another machine changes this one address.
+    llm_base_url: str = "http://localhost:11434/v1"
+    llm_model: str = "qwen3:8b"
+    # Ollama ignores the key; a hosted or proxied endpoint may want one.
+    llm_api_key: str = ""
+    llm_timeout_seconds: float = Field(default=60.0, gt=0)
+    # How much a reasoning model thinks before it answers, sent as the API's
+    # standard reasoning_effort. "none" turns thinking off, which a spoken
+    # reply needs: measured on qwen3:8b, a one-sentence answer takes under a
+    # second without it and over five with it. Empty sends nothing, for a
+    # server that rejects the field.
+    llm_reasoning_effort: str = "none"
+
+    # A session is forgotten after this long with no request.
+    session_idle_seconds: float = Field(default=300.0, gt=0)
+    # Past exchanges kept per session; older ones are dropped first.
+    session_max_exchanges: int = Field(default=10, ge=1)
+    # Sessions held at once; the longest idle is dropped to make room.
+    session_max_count: int = Field(default=1000, ge=1)
+
+    # The longest utterance accepted, in characters.
+    max_text_length: int = Field(default=2000, ge=1)
+
+    @field_validator("llm_base_url")
+    @classmethod
+    def _clean_base_url(cls, value: str) -> str:
+        value = value.strip().rstrip("/")
+        if not value.startswith(("http://", "https://")):
+            raise ValueError("must start with http:// or https://")
+        return value
+
+    @field_validator("llm_reasoning_effort")
+    @classmethod
+    def _known_effort(cls, value: str) -> str:
+        value = value.strip().lower()
+        if value not in {"", "none", "minimal", "low", "medium", "high"}:
+            raise ValueError("must be empty or one of none, minimal, low, medium, high")
+        return value
+
+    @field_validator("llm_model")
+    @classmethod
+    def _model_is_named(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("must not be empty")
+        return value
