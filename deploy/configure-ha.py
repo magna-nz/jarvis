@@ -1,0 +1,659 @@
+"""Configures Home Assistant through its API, doing what steps 4 to 8 of
+deploy/README.md do by hand:
+
+  - creates the first account, or logs in if one exists
+  - adds Whisper and Piper (Wyoming) and Ollama
+  - adds an Ollama conversation agent using the model from .env
+  - builds the voice pipeline and makes it the preferred one
+  - asks a question through the pipeline and prints the answer
+
+Safe to run again: each step is skipped when it is already done.
+
+setup.sh runs this inside the homeassistant container, which has Python and
+every library used here. To run it by hand from deploy/:
+
+    docker compose cp configure-ha.py homeassistant:/tmp/configure-ha.py
+    docker compose exec -e OLLAMA_MODEL=qwen3:8b -e PIPER_VOICE=en_GB-alan-medium \
+        homeassistant python3 /tmp/configure-ha.py
+
+Settings come from the environment (see SETTINGS below). The password is asked
+for, or read from standard input when HA_PASSWORD_ON_STDIN=1 (which is how
+setup.sh passes it), or taken from HA_PASSWORD. It is never printed or stored.
+
+These are the calls Home Assistant's own pages make. They are not a published
+interface and can change between releases, so re-test this after changing
+HA_IMAGE. Last checked against Home Assistant 2026.11.1.
+"""
+
+import asyncio
+import getpass
+import os
+import sys
+import time
+from datetime import datetime
+
+import aiohttp
+
+SETTINGS = {
+    # name: default
+    "HA_URL": "http://localhost:8123",  # as seen from where this runs
+    "HA_USERNAME": "",
+    "HA_PASSWORD": "",
+    "HA_PASSWORD_ON_STDIN": "",  # 1: the password is the first line of stdin
+    "HA_NAME": "",  # display name; defaults to the username
+    "TZ": "",
+    "WHISPER_HOST": "whisper",
+    "WHISPER_CONTAINER_PORT": "10300",
+    "WHISPER_LANGUAGE": "en",
+    "PIPER_HOST": "piper",
+    "PIPER_CONTAINER_PORT": "10200",
+    "PIPER_VOICE": "",
+    "OLLAMA_URL": "",  # defaults to http://ollama.internal:$OLLAMA_PORT
+    "OLLAMA_PORT": "11434",
+    "OLLAMA_MODEL": "",
+    "ASSISTANT_NAME": "Jarvis",
+    "ASSISTANT_LANGUAGE": "en",
+    "TEST_QUESTION": "What is the capital of France?",
+    "TEST_TIMEOUT_SECONDS": "180",
+}
+
+# How long Home Assistant may take to answer one websocket message.
+WS_SECONDS = 60
+
+
+def setting(name):
+    return os.environ.get(name, "").strip() or SETTINGS[name]
+
+
+def now():
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def say(text):
+    print(f"\n[{now()}] ==> {text}", flush=True)
+
+
+def log(text):
+    print(f"[{now()}]     {text}", flush=True)
+
+
+class Failed(Exception):
+    pass
+
+
+class HomeAssistant:
+    """The HTTP and websocket calls, with each one logged."""
+
+    def __init__(self, session, url):
+        self.session = session
+        self.url = url.rstrip("/")
+        # Home Assistant wants a client id that is a URL; its own is the page address.
+        self.client_id = self.url + "/"
+        self.tokens = None
+        self.ws = None
+        self.ws_id = 0
+
+    @property
+    def headers(self):
+        if not self.tokens:
+            return {}
+        return {"Authorization": "Bearer " + self.tokens["access_token"]}
+
+    async def request(self, method, path, *, json=None, form=None, quiet=False, missing_ok=False):
+        """One HTTP call. With missing_ok, a 404 returns None instead of failing."""
+        started = time.monotonic()
+        try:
+            async with self.session.request(
+                method, self.url + path, json=json, data=form, headers=self.headers
+            ) as response:
+                text = await response.text()
+                took = time.monotonic() - started
+                if not quiet:
+                    log(f"{method} {path} -> HTTP {response.status} in {took:.2f}s")
+                if response.status == 404 and missing_ok:
+                    return None
+                if response.status >= 400:
+                    raise Failed(f"{method} {path} returned HTTP {response.status}: {text[:300]}")
+                if "json" in response.headers.get("Content-Type", ""):
+                    return await response.json()
+                return text
+        except (aiohttp.ClientError, TimeoutError) as error:
+            raise Failed(f"{method} {path} failed: {type(error).__name__}: {error}") from error
+
+    async def receive(self, limit=WS_SECONDS):
+        """The next websocket message, or a failure if none comes in time."""
+        try:
+            # The outer limit bounds the whole wait; the inner one alone is
+            # restarted by Home Assistant's keep-alive pings.
+            async with asyncio.timeout(limit):
+                return await self.ws.receive_json(timeout=limit)
+        except TimeoutError:
+            raise Failed(
+                f"Home Assistant sent nothing on the websocket for {limit:.0f}s."
+            ) from None
+        except (TypeError, ValueError, aiohttp.ClientError) as error:
+            raise Failed(f"The websocket connection was lost: {error}") from error
+
+    async def connect_websocket(self):
+        try:
+            self.ws = await self.session.ws_connect(self.url + "/api/websocket")
+        except (aiohttp.ClientError, TimeoutError) as error:
+            raise Failed(f"Could not open the websocket: {error}") from error
+        await self.receive()
+        await self.ws.send_json({"type": "auth", "access_token": self.tokens["access_token"]})
+        reply = await self.receive()
+        if reply.get("type") != "auth_ok":
+            raise Failed(f"The websocket refused the login: {reply}")
+        log(f"websocket connected, Home Assistant {reply.get('ha_version')}")
+
+    async def command(self, type_, **fields):
+        """Sends one websocket command and returns its result."""
+        self.ws_id += 1
+        message_id = self.ws_id
+        started = time.monotonic()
+        await self.ws.send_json({"id": message_id, "type": type_, **fields})
+        while True:
+            reply = await self.receive()
+            if reply.get("id") == message_id and reply.get("type") == "result":
+                break
+        took = time.monotonic() - started
+        ok = "ok" if reply.get("success") else "failed"
+        log(f"ws {type_} -> {ok} in {took:.2f}s")
+        if not reply.get("success"):
+            raise Failed(f"{type_} failed: {reply.get('error')}")
+        return reply.get("result")
+
+
+async def wait_until_up(ha):
+    """Waits for Home Assistant, then returns which first-run steps are done."""
+    say(f"Waiting for Home Assistant at {ha.url}")
+    deadline = time.monotonic() + 300
+    while True:
+        try:
+            # A page Home Assistant serves with or without an account.
+            await ha.request("GET", "/manifest.json", quiet=True)
+            break
+        except Failed as error:
+            if time.monotonic() > deadline:
+                raise Failed(f"Home Assistant did not answer within 5 minutes: {error}") from error
+            log("not answering yet")
+            await asyncio.sleep(5)
+    # Home Assistant removes this page once every first-run step is done, so a
+    # 404 means there is nothing left to do but log in.
+    steps = await ha.request("GET", "/api/onboarding", missing_ok=True)
+    if steps is None:
+        log("first-run setup was finished earlier")
+        return {"user": True, "core_config": True, "analytics": True, "integration": True}
+    return {step["step"]: step["done"] for step in steps}
+
+
+def read_password():
+    if setting("HA_PASSWORD_ON_STDIN") == "1":
+        return sys.stdin.readline().rstrip("\r\n")
+    return os.environ.get("HA_PASSWORD", "")
+
+
+def ask_credentials(creating):
+    """Returns (username, password) from the environment or the terminal."""
+    username = setting("HA_USERNAME")
+    password = read_password()
+    if username and password:
+        return username, password
+    if not sys.stdin.isatty():
+        raise Failed(
+            "No account details. Set HA_USERNAME and HA_PASSWORD, or run this from a terminal."
+        )
+    if creating:
+        print("Choose the Home Assistant account you will log in with.")
+    else:
+        print("Home Assistant already has an account. Log in with it.")
+    username = username or input("Username: ").strip()
+    password = getpass.getpass("Password: ")
+    if creating and getpass.getpass("Password again: ") != password:
+        raise Failed("The two passwords did not match. Nothing was created.")
+    if not username or not password:
+        raise Failed("A username and a password are both needed.")
+    return username, password
+
+
+async def token_from_code(ha, code):
+    ha.tokens = await ha.request(
+        "POST",
+        "/auth/token",
+        form={"grant_type": "authorization_code", "code": code, "client_id": ha.client_id},
+    )
+
+
+async def sign_in(ha, done):
+    creating = not done.get("user", False)
+    username, password = ask_credentials(creating)
+
+    if creating:
+        say(f"Creating the account '{username}'")
+        reply = await ha.request(
+            "POST",
+            "/api/onboarding/users",
+            json={
+                "client_id": ha.client_id,
+                "name": setting("HA_NAME") or username,
+                "username": username,
+                "password": password,
+                "language": setting("ASSISTANT_LANGUAGE"),
+            },
+        )
+        await token_from_code(ha, reply["auth_code"])
+        log("account created")
+    else:
+        say(f"Logging in as '{username}'")
+        flow = await ha.request(
+            "POST",
+            "/auth/login_flow",
+            json={
+                "client_id": ha.client_id,
+                "handler": ["homeassistant", None],
+                "redirect_uri": ha.client_id,
+            },
+        )
+        reply = await ha.request(
+            "POST",
+            f"/auth/login_flow/{flow['flow_id']}",
+            json={"username": username, "password": password, "client_id": ha.client_id},
+        )
+        if reply.get("type") != "create_entry":
+            raise Failed(f"Home Assistant refused the login: {reply.get('errors')}")
+        await token_from_code(ha, reply["result"])
+        log("logged in")
+
+    # The remaining first-run screens. Nothing is opted into: analytics stay off.
+    bodies = {
+        "core_config": {},
+        "analytics": {},
+        "integration": {"client_id": ha.client_id, "redirect_uri": ha.client_id},
+    }
+    for step, body in bodies.items():
+        if not done.get(step, False):
+            await ha.request("POST", f"/api/onboarding/{step}", json=body)
+            log(f"first-run step '{step}' finished")
+
+
+async def sign_out(ha):
+    """Each run logs in afresh; do not leave its login behind."""
+    if ha.tokens and ha.tokens.get("refresh_token"):
+        try:
+            await ha.request(
+                "POST",
+                "/auth/token",
+                form={"action": "revoke", "token": ha.tokens["refresh_token"]},
+                quiet=True,
+            )
+            log("this run's login was revoked")
+        except Failed as error:
+            log(f"could not revoke this run's login: {error}")
+
+
+async def set_time_zone(ha):
+    wanted = setting("TZ")
+    if not wanted:
+        return
+    current = (await ha.command("get_config")).get("time_zone")
+    if current == wanted:
+        log(f"time zone is already {wanted}")
+        return
+    await ha.command("config/core/update", time_zone=wanted)
+    log(f"time zone changed from {current} to {wanted}")
+
+
+async def add_integration(ha, handler, data, what):
+    """Runs one 'add integration' form and returns the new entry."""
+    flow = await ha.request(
+        "POST",
+        "/api/config/config_entries/flow",
+        json={"handler": handler, "show_advanced_options": False},
+    )
+    reply = await ha.request(
+        "POST", f"/api/config/config_entries/flow/{flow['flow_id']}", json=data
+    )
+    if reply.get("type") != "create_entry":
+        if reply.get("flow_id"):
+            await ha.request(
+                "DELETE", f"/api/config/config_entries/flow/{reply['flow_id']}", quiet=True
+            )
+        raise Failed(
+            f"Home Assistant could not add {what} with {data}: "
+            f"{reply.get('errors') or reply.get('reason') or reply.get('type')}. "
+            "'cannot_connect' means the Home Assistant container could not reach that address."
+        )
+    log(f"added {what}: '{reply['title']}'")
+    return reply["result"]
+
+
+async def registry_entity(ha, domain, platform, subentry_id=None, wait=0):
+    """The first entity of this kind, e.g. the speech-to-text one Wyoming made."""
+    deadline = time.monotonic() + wait
+    while True:
+        for entity in await ha.command("config/entity_registry/list"):
+            if (
+                entity["entity_id"].startswith(domain + ".")
+                and entity.get("platform") == platform
+                and (subentry_id is None or entity.get("config_subentry_id") == subentry_id)
+            ):
+                return entity["entity_id"]
+        if time.monotonic() >= deadline:
+            return None
+        await asyncio.sleep(1)
+
+
+async def ensure_wyoming(ha, domain, host_name, port_name, what):
+    entity = await registry_entity(ha, domain, "wyoming")
+    if entity:
+        log(f"{what} is already added: {entity}")
+        return entity
+    host, port = setting(host_name), int(setting(port_name))
+    log(f"adding {what} at {host}:{port}")
+    await add_integration(ha, "wyoming", {"host": host, "port": port}, what)
+    entity = await registry_entity(ha, domain, "wyoming", wait=30)
+    if not entity:
+        raise Failed(f"{what} was added but gave Home Assistant no {domain} engine.")
+    log(f"{what} engine: {entity}")
+    return entity
+
+
+async def ensure_ollama(ha):
+    model = setting("OLLAMA_MODEL")
+    if not model:
+        raise Failed("OLLAMA_MODEL is not set.")
+    url = setting("OLLAMA_URL") or f"http://ollama.internal:{setting('OLLAMA_PORT')}"
+    # The agent is named after its model, so a changed OLLAMA_MODEL makes a new
+    # agent rather than silently keeping the old model under the old name.
+    prefix = f"{setting('ASSISTANT_NAME')} ("
+    agent_name = f"{prefix}{model})"
+
+    # Home Assistant titles an Ollama entry with its address.
+    entries = await ha.request("GET", "/api/config/config_entries/entry")
+    ollama = [e for e in entries if e["domain"] == "ollama"]
+    entry = next((e for e in ollama if e["title"] == url), None)
+    for other in ollama:
+        if other is not entry:
+            log(f"another Ollama is also added and left alone: '{other['title']}'")
+    if entry:
+        log(f"Ollama is already added: '{entry['title']}'")
+    else:
+        log(f"adding Ollama at {url}")
+        entry = await add_integration(ha, "ollama", {"url": url}, "Ollama")
+
+    subentries = await ha.command("config_entries/subentries/list", entry_id=entry["entry_id"])
+    subentry = next(
+        (s for s in subentries if s["subentry_type"] == "conversation" and s["title"] == agent_name),
+        None,
+    )
+    if subentry:
+        log(f"conversation agent '{agent_name}' already exists")
+    else:
+        log(f"adding conversation agent '{agent_name}' with model {model}")
+        flow = await ha.request(
+            "POST",
+            "/api/config/config_entries/subentries/flow",
+            json={"handler": [entry["entry_id"], "conversation"]},
+        )
+        # Fill the form as the page would: every field at its suggested value
+        # (context window, history, prompt), then the name and model.
+        data = {}
+        for field in flow.get("data_schema", []):
+            suggested = (field.get("description") or {}).get("suggested_value")
+            if suggested is not None:
+                data[field["name"]] = suggested
+            if field["name"] == "model":
+                downloaded = [
+                    option["value"]
+                    for option in field["selector"]["select"]["options"]
+                    if "downloaded" in option["label"]
+                ]
+                log(f"models Ollama has downloaded: {', '.join(downloaded) or 'none'}")
+                if model not in downloaded:
+                    raise Failed(
+                        f"Ollama does not have the model {model}. Run: ollama pull {model}"
+                    )
+        data.update({"name": agent_name, "model": model})
+        log("agent settings: " + ", ".join(f"{k}={v!r}" for k, v in data.items() if k != "prompt"))
+        reply = await ha.request(
+            "POST", f"/api/config/config_entries/subentries/flow/{flow['flow_id']}", json=data
+        )
+        if reply.get("type") != "create_entry":
+            raise Failed(f"Could not add the conversation agent: {reply.get('errors')}")
+        subentries = await ha.command(
+            "config_entries/subentries/list", entry_id=entry["entry_id"]
+        )
+        subentry = next((s for s in subentries if s["title"] == agent_name), None)
+        if subentry is None:
+            raise Failed(f"The agent '{agent_name}' was added but Home Assistant does not list it.")
+
+    entity = await registry_entity(
+        ha, "conversation", "ollama", subentry_id=subentry["subentry_id"], wait=30
+    )
+    if not entity:
+        raise Failed("The Ollama conversation agent was added but has no entity.")
+    log(f"conversation agent: {entity}")
+    return entity, entry["entry_id"]
+
+
+async def remove_replaced_agent(ha, entry_id, old_entity, new_entity):
+    """Removes the agent the pipeline used before, if this script made it.
+
+    Only that one agent is considered: it must be the one the pipeline was
+    pointing at, belong to this Ollama entry and carry this script's name
+    pattern. Any other agent, whatever it is called, is left alone.
+    """
+    if not old_entity or old_entity == new_entity:
+        return
+    prefix = f"{setting('ASSISTANT_NAME')} ("
+    registry = await ha.command("config/entity_registry/list")
+    old = next((e for e in registry if e["entity_id"] == old_entity), None)
+    if not old or old.get("config_entry_id") != entry_id or not old.get("config_subentry_id"):
+        log(f"the pipeline's earlier agent {old_entity} is not one of ours; left alone")
+        return
+    subentries = await ha.command("config_entries/subentries/list", entry_id=entry_id)
+    subentry = next(
+        (s for s in subentries if s["subentry_id"] == old["config_subentry_id"]), None
+    )
+    if not subentry or not subentry["title"].startswith(prefix):
+        log(f"the pipeline's earlier agent {old_entity} is not one of ours; left alone")
+        return
+    await ha.command(
+        "config_entries/subentries/delete",
+        entry_id=entry_id,
+        subentry_id=subentry["subentry_id"],
+    )
+    log(f"removed the earlier agent '{subentry['title']}'")
+
+
+async def piper_voice(ha, tts_engine):
+    """Returns (language, voice) for the pipeline, checked against what Piper offers."""
+    voice = setting("PIPER_VOICE")
+    if not voice:
+        raise Failed("PIPER_VOICE is not set. It names the voice, e.g. en_GB-alan-medium.")
+    language = voice.split("-")[0]  # en_GB-alan-medium -> en_GB
+    offered = await ha.command("tts/engine/voices", engine_id=tts_engine, language=language)
+    names = [v["voice_id"] for v in (offered or {}).get("voices") or []]
+    if voice not in names:
+        raise Failed(
+            f"Piper does not offer the voice {voice} for {language}. "
+            f"It offers: {', '.join(names) or 'none for that language'}. Fix PIPER_VOICE in .env."
+        )
+    return language, voice
+
+
+async def ensure_pipeline(ha, conversation, stt, tts):
+    name = setting("ASSISTANT_NAME")
+    language = setting("ASSISTANT_LANGUAGE")
+    tts_language, tts_voice = await piper_voice(ha, tts)
+    wanted = {
+        "name": name,
+        "language": language,
+        "conversation_engine": conversation,
+        "conversation_language": language,
+        "stt_engine": stt,
+        "stt_language": setting("WHISPER_LANGUAGE"),
+        "tts_engine": tts,
+        "tts_language": tts_language,
+        "tts_voice": tts_voice,
+        "wake_word_entity": None,
+        "wake_word_id": None,
+        # Simple commands ("turn on the light") are handled by Home Assistant
+        # itself and never reach the LLM.
+        "prefer_local_intents": True,
+    }
+    for key, value in wanted.items():
+        log(f"  {key}: {value}")
+
+    listing = await ha.command("assist_pipeline/pipeline/list")
+    existing = next((p for p in listing["pipelines"] if p["name"] == name), None)
+    previous_agent = existing["conversation_engine"] if existing else None
+    if existing is None:
+        pipeline = await ha.command("assist_pipeline/pipeline/create", **wanted)
+        log(f"voice pipeline '{name}' created")
+    elif all(existing.get(key) == value for key, value in wanted.items()):
+        pipeline = existing
+        log(f"voice pipeline '{name}' already exists with these settings")
+    else:
+        pipeline = await ha.command(
+            "assist_pipeline/pipeline/update", pipeline_id=existing["id"], **wanted
+        )
+        log(f"voice pipeline '{name}' updated")
+
+    if listing.get("preferred_pipeline") != pipeline["id"]:
+        await ha.command("assist_pipeline/pipeline/set_preferred", pipeline_id=pipeline["id"])
+        log(f"'{name}' is now the preferred assistant")
+    else:
+        log(f"'{name}' is already the preferred assistant")
+    return pipeline["id"], previous_agent
+
+
+async def wait_until_ready(ha, entity):
+    """Waits for an entity to be loaded. Adding or removing an agent makes Home
+    Assistant reload Ollama, and for a moment its agents do not exist."""
+    deadline = time.monotonic() + 60
+    while True:
+        state = await ha.request("GET", f"/api/states/{entity}", quiet=True, missing_ok=True)
+        if state is not None and state.get("state") != "unavailable":
+            log(f"{entity} is ready")
+            return
+        if time.monotonic() > deadline:
+            raise Failed(f"{entity} did not become ready within 60s.")
+        await asyncio.sleep(1)
+
+
+async def ask(ha, pipeline_id):
+    """Sends typed text through the pipeline, as the Assist box does."""
+    question = setting("TEST_QUESTION")
+    limit = int(setting("TEST_TIMEOUT_SECONDS"))
+    log(f"question: {question}")
+    log(f"(the first answer waits for Ollama to load the model; limit {limit}s)")
+    ha.ws_id += 1
+    run_id = ha.ws_id
+    started = time.monotonic()
+    await ha.ws.send_json(
+        {
+            "id": run_id,
+            "type": "assist_pipeline/run",
+            "start_stage": "intent",
+            "end_stage": "intent",
+            "input": {"text": question},
+            "pipeline": pipeline_id,
+        }
+    )
+    answer = None
+    progress = 0
+    try:
+        # One limit for the whole question. Nothing arrives while Ollama loads
+        # the model, so each wait is given all the time that is left.
+        async with asyncio.timeout(limit):
+            while True:
+                reply = await ha.receive(limit)
+                if reply.get("id") != run_id:
+                    continue
+                if reply.get("type") == "result" and not reply.get("success"):
+                    raise Failed(f"The pipeline would not start: {reply.get('error')}")
+                if reply.get("type") != "event":
+                    continue
+                event = reply["event"]
+                took = time.monotonic() - started
+                if event["type"] == "intent-progress":
+                    # One of these arrives per piece of the answer.
+                    progress += 1
+                    if progress == 1:
+                        log(f"first piece of the answer at {took:.2f}s")
+                    continue
+                log(f"pipeline event '{event['type']}' at {took:.2f}s")
+                if event["type"] == "intent-start":
+                    log(f"  handled by: {event['data'].get('engine')}")
+                elif event["type"] == "intent-end":
+                    if event["data"].get("processed_locally"):
+                        raise Failed(
+                            "Home Assistant answered the test question itself, so the LLM "
+                            "was not tested. Set TEST_QUESTION to something only the LLM "
+                            "can answer."
+                        )
+                    output = event["data"]["intent_output"]
+                    response = output["response"]
+                    answer = response.get("speech", {}).get("plain", {}).get("speech")
+                    if response.get("response_type") == "error":
+                        raise Failed(f"The assistant answered with an error: {answer}")
+                elif event["type"] == "error":
+                    raise Failed(f"The pipeline failed: {event['data']}")
+                elif event["type"] == "run-end":
+                    break
+    except TimeoutError:
+        raise Failed(
+            f"No answer within {limit}s. Check that Ollama is running and can load the model."
+        ) from None
+    if not answer:
+        raise Failed("The pipeline finished without an answer.")
+    log(f"answer: {answer}")
+    log(f"answered in {time.monotonic() - started:.2f}s")
+
+
+async def main():
+    timeout = aiohttp.ClientTimeout(total=60)
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        ha = HomeAssistant(session, setting("HA_URL"))
+        done = await wait_until_up(ha)
+        # Everything after the first login is inside the try, so a failure
+        # part-way still revokes that login.
+        try:
+            await sign_in(ha, done)
+            await ha.connect_websocket()
+
+            say("Core settings")
+            await set_time_zone(ha)
+
+            say("Speech: Whisper and Piper")
+            stt = await ensure_wyoming(
+                ha, "stt", "WHISPER_HOST", "WHISPER_CONTAINER_PORT", "Whisper"
+            )
+            tts = await ensure_wyoming(ha, "tts", "PIPER_HOST", "PIPER_CONTAINER_PORT", "Piper")
+
+            say("The LLM: Ollama")
+            conversation, ollama_entry = await ensure_ollama(ha)
+
+            say(f"Voice pipeline '{setting('ASSISTANT_NAME')}'")
+            pipeline_id, previous_agent = await ensure_pipeline(ha, conversation, stt, tts)
+            await remove_replaced_agent(ha, ollama_entry, previous_agent, conversation)
+
+            say("Asking a question through the pipeline")
+            await wait_until_ready(ha, conversation)
+            await ask(ha, pipeline_id)
+        finally:
+            if ha.ws is not None:
+                await ha.ws.close()
+            await sign_out(ha)
+    say("Home Assistant is configured")
+
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    except Failed as error:
+        print(f"\n[{now()}] FAILED: {error}", flush=True)
+        sys.exit(1)
+    except KeyboardInterrupt:
+        sys.exit(130)

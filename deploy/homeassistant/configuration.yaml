@@ -1,0 +1,9 @@
+# The only Home Assistant file in the repository. Everything else in this
+# directory is Home Assistant's own state and is ignored by git.
+
+# The standard set of integrations, including Assist and the voice pipeline.
+default_config:
+
+# Pretend lights, switches, climate and so on, so there is something to
+# control before any real device is added.
+demo:
