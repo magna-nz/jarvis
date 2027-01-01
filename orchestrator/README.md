@@ -86,7 +86,7 @@ not a request for a conversation.
 | `text` | required | What was said. |
 | `session_id` | optional | Continues a conversation. One is made if absent. |
 | `room` | optional | Where the request came from. Given to the LLM as context. |
-| `satellite_id` | optional | The puck. Accepted; not used until reminders need it. |
+| `satellite_id` | optional | The puck. Accepted; a reminder made over `/v1/reminders` is what uses one. |
 | `language` | optional | Accepted; the LLM replies in the language it is spoken to. |
 
 | Status | Meaning |
@@ -112,6 +112,55 @@ again acts again.
 "jarvis-orchestrator", ...}` with the model and the tool servers. It does not
 call the LLM. The Home Assistant agent looks for that `service` before it
 accepts an address.
+
+## Reminders
+
+The orchestrator keeps reminders in a SQLite file, so one made before a
+restart still fires after it, and delivers each when it falls due. Nothing
+yet makes one from "remind me at six": that is the `reminders` tool server,
+which comes next. Until then they can be made by hand:
+
+```bash
+curl -s localhost:8700/v1/reminders -H 'content-type: application/json' \
+  -d '{"text": "ring Mum", "due": "2027-01-04T18:00:00+13:00"}'
+curl -s localhost:8700/v1/reminders            # those waiting; ?state=missed, ?state=all
+curl -s -X DELETE localhost:8700/v1/reminders/1
+```
+
+`due` is a moment with its offset from UTC. `room` and `satellite_id` are
+optional.
+
+**Where it is delivered.** With `HA_URL` and `HA_TOKEN_FILE` set, a reminder
+with a `satellite_id` is spoken on that puck through Home Assistant's
+`assist_satellite.announce`. With no puck, a puck that is switched off, or if
+speaking fails, it appears as a notification in Home Assistant. With no
+`HA_URL`, it is written to the log as a warning and nothing else, so it is
+lost with `LOG_LEVEL=error`. The token `deploy/setup.sh` makes at `ha-token` works for
+this.
+
+**Late and missed.** A reminder found up to an hour late, because the
+computer was off or Home Assistant was down, is still delivered and says when
+it was due. Later than that it is recorded as missed and not spoken. A failed
+delivery is retried every thirty seconds until then.
+
+**The log.** Each reminder that fires or is missed writes one line,
+`reminder {"id": 3, "state": "delivered", "how": "announced", "room":
+"Kitchen", "late_s": 0.4}`. The words are not in it: they may have been
+spoken in a room. `?state=missed` lists what was missed, with its words.
+
+| Variable | Default | |
+|---|---|---|
+| `REMINDERS_FILE` | `reminders.db` | Made when it is not there. A database that is not reminders is refused |
+| `REMINDER_LATE_SECONDS` | `3600` | Later than this, a reminder is missed, not spoken. At least 60 |
+| `REMINDER_RETRY_SECONDS` | `30` | Before a failed delivery is tried again |
+| `MAX_REMINDERS` | `200` | Reminders that may be waiting at once |
+| `HA_URL` | empty | Home Assistant's address, e.g. `http://localhost:8123` |
+| `HA_TOKEN_FILE` | empty | The file holding a long-lived token; needed with `HA_URL` |
+| `HA_TIMEOUT_SECONDS` | `30` | An announcement answers once it has been spoken |
+
+Anyone who can reach the orchestrator's port can make a reminder, as they can
+already ask it a question. It listens on this machine only unless
+`ORCHESTRATOR_HOST` says otherwise.
 
 ## Timings and the log
 
@@ -341,6 +390,7 @@ uv run ruff check . && uv run ruff format --check .
 |---|---|---|
 | `tests/unit` | Each part alone: settings, sessions with a fake clock, the prompt, the LLM client against canned responses, the turn loop and the endpoint with a scripted LLM | Nothing |
 | `tests/integration/test_http_fake_llm.py` | The real service under uvicorn, over real HTTP, talking to a second server that stands in for the LLM: follow-ups, expiry, errors, timeouts, concurrent requests | Nothing |
+| `tests/integration/test_http_reminders.py` | Reminders over real HTTP with a stand-in Home Assistant: announced on a puck, shown when there is none, kept across a restart, said late or missed after time off, retried while Home Assistant is down | Nothing |
 | `tests/integration/test_live_llm.py` | The real service against the real LLM: a right answer, a follow-up that remembers, replies with no lists or markup, speed | The LLM in the settings, reachable; skipped with the reason if not |
 
 Timings: `tests/unit/test_timings.py` uses a clock the test moves by hand, so

@@ -219,6 +219,30 @@ Assistant synthesises it and plays it in that room.
 
 This is the only path by which the server starts speaking on its own.
 
+The puck is the one the request came from. When a reminder has no puck (it
+was typed), or the announcement fails, it is shown as a notification in Home
+Assistant instead. The orchestrator first asks Home Assistant for the puck's
+state, because an announcement for a puck that is switched off or gone is
+answered as done, having said nothing. The orchestrator reaches Home Assistant at `HA_URL` with
+the token in `HA_TOKEN_FILE`; with no `HA_URL`, a reminder that fires is only
+written to the log. Built and tested against a stand-in for Home Assistant;
+not yet heard on a puck.
+
+### 5.5 Reminders over HTTP
+
+The reminders the orchestrator keeps are reached over the same local service.
+The `reminders` tool server calls this, and it can be used by hand.
+
+| Call | Does |
+|---|---|
+| `POST /v1/reminders` | Makes one from `text` and `due`, a moment with its offset from UTC. `room` and `satellite_id` are optional. Answers 201 with the reminder |
+| `GET /v1/reminders` | Lists those waiting, soonest first. `?state=` takes `pending`, `delivered`, `missed`, `cancelled` or `all` |
+| `DELETE /v1/reminders/<id>` | Cancels one that is waiting. 404 if there is none, 409 if it is no longer waiting |
+
+A reminder that cannot be made (no words, over 200 characters, a time that
+has passed or is more than a year ahead, or too many waiting already) gets a
+422 whose message can be said aloud.
+
 ## 6. Behaviours
 
 ### 6.1 Questions
@@ -236,6 +260,31 @@ This needs no code.
 
 Owned by the orchestrator, because they carry text and can outlive a puck
 restart. Stored on disk, fired through the announce path in 5.4.
+
+- A reminder is a few words, a moment, and the room and puck it was asked
+  from. It is written to a SQLite file (`REMINDERS_FILE`) before the request
+  that made it is answered, so one made before a restart fires after it.
+- The scheduler sleeps until the next one is due, and never longer than
+  thirty seconds, so a computer that was asleep notices what it slept through.
+- Fired on time, it is said as "Reminder: ring Mum." More than a minute late,
+  it says when it was due: "A reminder that was due at 6 PM: ring Mum."
+- **Missed while off.** One found up to an hour after its time
+  (`REMINDER_LATE_SECONDS`) is still delivered, with the late wording. One
+  found later than that is recorded as missed and never spoken: the moment has
+  gone. Missed reminders can be listed.
+- A delivery that fails is tried again every thirty seconds
+  (`REMINDER_RETRY_SECONDS`) until that same hour is up, then it is missed.
+- It is delivered at least once. If the orchestrator stops between speaking a
+  reminder and recording that it did, it is spoken again at the next start.
+- One failed delivery does not hold up the others, and a reminder cancelled
+  while another is being spoken is not said.
+- Each reminder that fires or is missed writes one `reminder {...}` log line,
+  without its words: they may have been spoken in a room. When the log is the
+  only delivery, the words are written as a warning before the reminder is
+  recorded as delivered.
+- Reminders due together are delivered one after another. After a long time
+  off with very many due, the last may pass the hour and be missed.
+- Understanding "at six" is the `reminders` tool server's job, not built yet.
 
 ### 6.4 Device control
 

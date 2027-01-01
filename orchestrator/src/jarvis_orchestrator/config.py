@@ -8,7 +8,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 import httpx
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -62,6 +62,47 @@ class Settings(BaseSettings):
 
     # The longest utterance accepted, in characters.
     max_text_length: int = Field(default=2000, ge=1)
+
+    # The file reminders are kept in, so they outlive a restart. It is made
+    # when it is not there.
+    reminders_file: str = "reminders.db"
+    # A reminder found this long after its time, because the computer was off
+    # or nothing could deliver it, is recorded as missed and not spoken.
+    # At least a minute: a scheduler is never on the dot, and less would miss
+    # every reminder.
+    reminder_late_seconds: float = Field(default=3600.0, ge=60, allow_inf_nan=False)
+    # How long before a reminder that could not be delivered is tried again.
+    reminder_retry_seconds: float = Field(default=30.0, gt=0, allow_inf_nan=False)
+    # Reminders that may be waiting at once.
+    max_reminders: int = Field(default=200, ge=1)
+
+    # Home Assistant, for speech the orchestrator starts itself: a reminder is
+    # spoken on a puck, or shown as a notification. Empty means there is no
+    # Home Assistant, and a reminder that fires is only written to the log.
+    ha_url: str = ""
+    # The file that holds a long-lived token for it and nothing else.
+    # deploy/setup.sh makes one, at orchestrator/ha-token.
+    ha_token_file: str = ""
+    # An announcement is answered once it has been spoken, so this is long.
+    ha_timeout_seconds: float = Field(default=30.0, gt=0, allow_inf_nan=False)
+
+    @field_validator("reminders_file")
+    @classmethod
+    def _file_is_named(cls, value: str) -> str:
+        if not value.strip() or "\x00" in value or value.strip().startswith(":"):
+            raise ValueError("must be the path of a file")
+        return value
+
+    @field_validator("ha_url")
+    @classmethod
+    def _clean_ha_url(cls, value: str) -> str:
+        return cls._clean_base_url(value) if value.strip() else ""
+
+    @model_validator(mode="after")
+    def _home_assistant_has_a_token(self) -> "Settings":
+        if self.ha_url and not self.ha_token_file.strip():
+            raise ValueError("HA_TOKEN_FILE must name the token's file when HA_URL is set")
+        return self
 
     @field_validator("llm_base_url")
     @classmethod

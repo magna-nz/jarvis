@@ -1,21 +1,34 @@
 """The HTTP service: POST /v1/converse (SPEC.md, section 5.1)."""
 
+import asyncio
 import logging
+import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any, Literal
 
 import httpx
 from fastapi import FastAPI, Request
+from fastapi import Path as PathParam
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from .announce import HomeAssistantDelivery
 from .config import Settings
 from .llm import LLM, LLMError, LLMUnavailable, OpenAICompatibleLLM
+from .reminders import (
+    Deliverer,
+    LogOnly,
+    Reminder,
+    ReminderError,
+    ReminderStore,
+    Scheduler,
+    utc,
+)
 from .sessions import SessionsFull, SessionStore
 from .tools import Toolbox, Tools, load_server_configs
 from .turn import Orchestrator
@@ -81,16 +94,75 @@ class ConverseResponse(BaseModel):
     timings: ResponseTimings
 
 
+class ReminderRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    text: str = Field(max_length=2000)
+    # The moment, with its offset from UTC: "2027-01-04T18:00:00+13:00".
+    due: AwareDatetime
+    room: str | None = Field(default=None, max_length=100)
+    satellite_id: str | None = Field(default=None, max_length=200)
+
+    @field_validator("text", "room", "satellite_id")
+    @classmethod
+    def _is_text(cls, value: str | None) -> str | None:
+        if value is not None:
+            try:
+                value.encode("utf-8")
+            except UnicodeEncodeError:
+                raise ValueError("must be valid text") from None
+        return value
+
+    @field_validator("room", "satellite_id")
+    @classmethod
+    def _blank_is_absent(cls, value: str | None) -> str | None:
+        value = value.strip() if value else None
+        return value or None
+
+
+class ReminderResponse(BaseModel):
+    id: int
+    text: str
+    due: datetime
+    room: str | None
+    state: str
+    # How it was delivered: "announced", "notified" or "logged".
+    how: str | None
+    finished: datetime | None
+
+    @classmethod
+    def of(cls, reminder: Reminder) -> "ReminderResponse":
+        return cls(
+            id=reminder.id,
+            text=reminder.text,
+            due=utc(reminder.due),
+            room=reminder.room,
+            state=reminder.state,
+            how=reminder.how,
+            finished=utc(reminder.finished) if reminder.finished is not None else None,
+        )
+
+
+class RemindersResponse(BaseModel):
+    reminders: list[ReminderResponse]
+
+
 def create_app(
     settings: Settings | None = None,
     *,
     llm: LLM | None = None,
     tools: Tools | None = None,
+    deliverer: Deliverer | None = None,
     now: Callable[[], datetime] = datetime.now,
+    clock: Callable[[], float] = time.time,
 ) -> FastAPI:
     """Builds the service. Tests pass their own LLM; otherwise one is made
     from the settings and closed when the service stops."""
     settings = settings or Settings()
+
+    # Opened once here, like the tools file below, so a file that cannot be
+    # used stops the service with a clear message before it begins to listen.
+    ReminderStore(settings.reminders_file).close()
 
     # Read here, not at startup, so a mistake in the file stops the service
     # with a clear message before it begins to listen.
@@ -109,6 +181,9 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         owned = None
+        home_assistant = None
+        scheduler = None
+        store = None
         # Everything from here is inside the try, so a start that fails or is
         # cancelled part-way still closes what it opened.
         try:
@@ -136,14 +211,39 @@ def create_app(
                 turn_timeout_seconds=settings.turn_timeout_seconds,
                 now=now,
             )
+            if deliverer is None and settings.ha_url:
+                home_assistant = HomeAssistantDelivery(
+                    settings.ha_url,
+                    settings.ha_token_file,
+                    timeout_seconds=settings.ha_timeout_seconds,
+                )
+            store = ReminderStore(settings.reminders_file, max_pending=settings.max_reminders)
+            app.state.reminders = store
+            scheduler = Scheduler(
+                store,
+                deliverer or home_assistant or LogOnly(),
+                late_seconds=settings.reminder_late_seconds,
+                retry_seconds=settings.reminder_retry_seconds,
+                clock=clock,
+            )
+            app.state.scheduler = scheduler
+            scheduler.start()
             # The host only: the address may carry a user name and password.
             log.info(
-                "orchestrator ready: model=%s at %s",
+                "orchestrator ready: model=%s at %s; reminders through %s",
                 settings.llm_model,
                 httpx.URL(settings.llm_base_url).host,
+                "Home Assistant" if settings.ha_url else "the log only",
             )
             yield
         finally:
+            if scheduler is not None:
+                await scheduler.stop()
+            if home_assistant is not None:
+                await home_assistant.aclose()
+            if store is not None:
+                # Off the event loop: it waits for a write that is under way.
+                await asyncio.to_thread(store.close)
             if toolbox is not None:
                 await toolbox.aclose()
             if owned is not None:
@@ -222,6 +322,49 @@ def create_app(
                 tool_ms=result.timings.tool_ms,
             ),
         )
+
+    @app.post("/v1/reminders", status_code=201, response_model=ReminderResponse)
+    async def create_reminder(
+        body: ReminderRequest, request: Request
+    ) -> ReminderResponse | JSONResponse:
+        store: ReminderStore = request.app.state.reminders
+        try:
+            reminder = await asyncio.to_thread(
+                store.add,
+                body.text,
+                body.due.timestamp(),
+                now=clock(),
+                room=body.room,
+                satellite_id=body.satellite_id,
+            )
+        except ReminderError as error:
+            return _error(422, "invalid_reminder", str(error))
+        request.app.state.scheduler.wake()
+        return ReminderResponse.of(reminder)
+
+    @app.get("/v1/reminders", response_model=RemindersResponse)
+    async def list_reminders(
+        request: Request,
+        state: Literal["pending", "delivered", "missed", "cancelled", "all"] = "pending",
+    ) -> RemindersResponse:
+        store: ReminderStore = request.app.state.reminders
+        found = await asyncio.to_thread(store.listed, None if state == "all" else state)
+        return RemindersResponse(reminders=[ReminderResponse.of(r) for r in found])
+
+    @app.delete("/v1/reminders/{reminder_id}", response_model=ReminderResponse)
+    async def cancel_reminder(
+        request: Request,
+        # What SQLite can hold as an id.
+        reminder_id: Annotated[int, PathParam(ge=1, le=2**63 - 1)],
+    ) -> ReminderResponse | JSONResponse:
+        store: ReminderStore = request.app.state.reminders
+        cancelled = await asyncio.to_thread(store.finish, reminder_id, "cancelled", now=clock())
+        if cancelled is None:
+            if await asyncio.to_thread(store.get, reminder_id) is None:
+                return _error(404, "not_found", f"there is no reminder {reminder_id}")
+            return _error(409, "not_pending", f"reminder {reminder_id} is no longer waiting")
+        request.app.state.scheduler.wake()
+        return ReminderResponse.of(cancelled)
 
     return app
 

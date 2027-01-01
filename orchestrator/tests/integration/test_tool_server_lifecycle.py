@@ -109,7 +109,8 @@ def test_the_service_stops_its_tool_servers_when_it_stops(tmp_path, monkeypatch)
         f"[servers.demo]\ncommand = {sys.executable!r}\nargs = {marked!r}\n"
         f"[servers.hang]\ncommand = {sys.executable!r}\nargs = {SILENT!r}\n",
     )
-    settings = Settings(tools_config=config, tool_connect_timeout_seconds=1)
+    # Long enough for a Python process to start on a busy machine.
+    settings = Settings(tools_config=config, tool_connect_timeout_seconds=5)
     with TestClient(create_app(settings, llm=FakeLLM("hi"))) as client:
         status = client.get("/healthz").json()["tool_servers"]
         assert status == {"demo": "connected", "hang": "unavailable"}

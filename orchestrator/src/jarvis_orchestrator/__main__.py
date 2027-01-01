@@ -7,6 +7,7 @@ from pydantic import ValidationError
 
 from .app import create_app
 from .config import Settings
+from .reminders import ReminderStoreError
 from .tools import ToolConfigError
 
 
@@ -24,7 +25,7 @@ def main() -> None:
             for noisy in ("httpx", "httpx2", "httpcore", "httpcore2"):
                 logging.getLogger(noisy).setLevel(logging.WARNING)
         app = create_app(settings)
-    except (ValidationError, ToolConfigError) as error:
+    except (ValidationError, ToolConfigError, ReminderStoreError) as error:
         raise SystemExit(f"jarvis-orchestrator: {error}") from None
     uvicorn.run(
         app,
