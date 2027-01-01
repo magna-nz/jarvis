@@ -21,15 +21,58 @@ uv run jarvis-orchestrator
 Then, from another terminal:
 
 ```bash
+uv run jarvis ask "What is the capital of France?"
+```
+
+```text
+Paris.
+  0.84 s (LLM 0.84 s)
+```
+
+That is the same request Home Assistant will send, without Home Assistant in
+the way. See [Ask from a terminal](#ask-from-a-terminal). Or with `curl`:
+
+```bash
 curl -s localhost:8700/v1/converse -H 'content-type: application/json' -d '{"text": "What is the capital of France?", "room": "kitchen"}'
 ```
 
 ```json
-{"reply": "The capital of France is Paris.", "session_id": "5b1c…", "continue_listening": false}
+{"reply": "The capital of France is Paris.", "session_id": "5b1c…", "continue_listening": false, "timings": {"total_ms": 840, "llm_ms": 840, "tool_ms": 0}}
 ```
 
 Send the `session_id` back with the next request to continue the same
 conversation. A conversation is forgotten after five minutes with no request.
+
+## Ask from a terminal
+
+```bash
+uv run jarvis ask "what time is it?"
+```
+
+```bash
+uv run jarvis ask --room kitchen "turn on the lamp"
+```
+
+```bash
+uv run jarvis ask
+```
+
+The last one, with no text, is a conversation: type a line, read the answer,
+type the next. Every line is in the same session, so a follow-up is
+understood. An empty line or Ctrl-D ends it. Lines piped in work the same way.
+
+| Option | |
+|---|---|
+| `--room` | The room the request comes from. |
+| `--session` | Carry on an earlier conversation by its id. |
+| `--url` | Where the orchestrator is. Default: `$JARVIS_URL`, or `http://127.0.0.1:8700`. |
+| `--timeout` | Seconds to wait. Default 130. |
+| `--json` | Print the whole answer as JSON and nothing else. |
+| `--quiet` | Print the reply only. |
+
+The reply goes to standard output and the timings to standard error, so the
+reply can be piped on its own. The exit status is 0 for an answer, 1 when
+there was none (the reason is printed), and 2 for a wrong option.
 
 ## The endpoint
 
@@ -45,7 +88,7 @@ conversation. A conversation is forgotten after five minutes with no request.
 
 | Status | Meaning |
 |---|---|
-| 200 | `reply`, `session_id`, `continue_listening`. Still 200 when a tool failed: the reply says so |
+| 200 | `reply`, `session_id`, `continue_listening`, `timings`. Still 200 when a tool failed: the reply says so |
 | 422 | The request was not valid; the LLM was not called. |
 | 502 | The LLM answered, but with an error or nothing usable. |
 | 503 | The LLM could not be reached, or did not answer in time. |
@@ -59,7 +102,41 @@ is not added to the conversation, so the same question can simply be asked
 again. One caution: if a tool had already acted before the turn failed, asking
 again acts again.
 
+`timings` says where the time went, in milliseconds: `total_ms`, `llm_ms` and
+`tool_ms`. The log has more.
+
 `GET /healthz` says the service is up. It does not call the LLM.
+
+## Timings and the log
+
+Every request writes one line, whatever became of it: the word `turn`, then
+JSON.
+
+```text
+2027-01-02 21:14:03,512 INFO jarvis_orchestrator.turns turn {"outcome": "ok", "session": "803b…", "room": "kitchen", "total_ms": 1870, "wait_ms": 0, "llm_ms": 1862, "llm_calls": 2, "tool_ms": 7, "tools": [{"name": "demo__set_lamp", "ms": 7, "ok": true}], "text_chars": 16, "reply_chars": 15, "exchanges": 1}
+```
+
+| Field | |
+|---|---|
+| `outcome` | `ok`, `llm_unavailable`, `llm_failed`, `busy`, `cancelled` (the caller went away) or `error` |
+| `total_ms` | The whole request |
+| `wait_ms` | Waiting for an earlier request in the same conversation to finish |
+| `llm_ms`, `llm_calls` | Time in the LLM, and how many times it was asked |
+| `tools` | Each tool call in order: its name, how long it took, and whether it worked |
+| `tool_ms` | All the tool calls together |
+| `text_chars`, `reply_chars` | How long the request and the reply were |
+| `exchanges` | How many exchanges the conversation now holds |
+
+What was said and what was answered are never in the log, only their lengths.
+A failed request is logged too, with the time it had spent.
+
+To see only these lines:
+
+```bash
+uv run jarvis-orchestrator 2>&1 | grep --line-buffered ' turn {'
+```
+
+The line has its own logger, `jarvis_orchestrator.turns`.
 
 ## Configuration
 
@@ -189,6 +266,11 @@ uv run ruff check . && uv run ruff format --check .
 | `tests/unit` | Each part alone: settings, sessions with a fake clock, the prompt, the LLM client against canned responses, the turn loop and the endpoint with a scripted LLM | Nothing |
 | `tests/integration/test_http_fake_llm.py` | The real service under uvicorn, over real HTTP, talking to a second server that stands in for the LLM: follow-ups, expiry, errors, timeouts, concurrent requests | Nothing |
 | `tests/integration/test_live_llm.py` | The real service against the real LLM: a right answer, a follow-up that remembers, replies with no lists or markup, speed | The LLM in the settings, reachable; skipped with the reason if not |
+
+Timings: `tests/unit/test_timings.py` uses a clock the test moves by hand, so
+the numbers are exact; `tests/unit/test_cli.py` covers `jarvis ask`; and
+`tests/integration/test_http_timings.py` runs `jarvis ask` against the real
+service with a real tool server and reads the log line.
 
 Tool calling has the same three groups: `tests/unit/test_tools.py`,
 `test_turn_tools.py` and `test_tools_hardening.py`;

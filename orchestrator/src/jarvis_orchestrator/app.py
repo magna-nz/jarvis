@@ -66,10 +66,19 @@ class ConverseRequest(BaseModel):
         return value or None
 
 
+class ResponseTimings(BaseModel):
+    """Where the time went, in milliseconds. The log line has the detail."""
+
+    total_ms: int
+    llm_ms: int
+    tool_ms: int
+
+
 class ConverseResponse(BaseModel):
     reply: str
     session_id: str
     continue_listening: bool
+    timings: ResponseTimings
 
 
 def create_app(
@@ -199,6 +208,11 @@ def create_app(
             reply=result.reply,
             session_id=result.session_id,
             continue_listening=result.continue_listening,
+            timings=ResponseTimings(
+                total_ms=result.timings.total_ms,
+                llm_ms=result.timings.llm_ms,
+                tool_ms=result.timings.tool_ms,
+            ),
         )
 
     return app

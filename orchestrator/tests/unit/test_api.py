@@ -42,6 +42,7 @@ def test_converse_matches_the_spec():
         "reply": "Showers in the morning, clearing by lunch.",
         "session_id": "01JCX4",
         "continue_listening": False,
+        "timings": {"total_ms": 0, "llm_ms": 0, "tool_ms": 0},
     }
 
 

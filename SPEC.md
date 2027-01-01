@@ -1,7 +1,7 @@
 # Jarvis specification
 
-Status: draft. The platform and the orchestrator, with tool calling, are built;
-the rest is design. Items marked **(verify)** are assumptions that
+Status: draft. The platform and the orchestrator, with tool calling and
+per-request timings, are built; the rest is design. Items marked **(verify)** are assumptions that
 have not been tested and are tracked in [Open questions](#11-open-questions).
 
 ## 1. Summary
@@ -111,9 +111,13 @@ Response:
 {
   "reply": "Showers in the morning, clearing by lunch.",
   "session_id": "01JCX4...",
-  "continue_listening": false
+  "continue_listening": false,
+  "timings": { "total_ms": 912, "llm_ms": 850, "tool_ms": 41 }
 }
 ```
+
+`timings` says where the time went, in milliseconds. It is for whoever is
+measuring; nothing acts on it.
 
 Only `text` is required. A request without a `session_id` starts a conversation
 and the response carries the id to send next time. Sessions live in memory and
@@ -237,7 +241,17 @@ are targets to measure against, not measurements.
 | Text-to-speech, to first audio | 0.2 s |
 
 Every turn is logged with per-stage timings from the first day, so regressions
-are visible.
+are visible. The orchestrator writes one line per request, as JSON: the
+outcome, the total, the time spent waiting for an earlier request in the same
+conversation, the time in the LLM and how many times it was asked, and each
+tool call with its name, its time and whether it worked. A failed request is
+logged too. What was said and what was answered are never logged, only their
+lengths. The same totals come back in the response, and `jarvis ask` prints
+them, so a request can be timed from a terminal without Home Assistant.
+
+These are the orchestrator's own stages. Speech-to-text, text-to-speech and the
+end of speech happen in Home Assistant and on the puck, and are measured there
+once there is a puck.
 
 ## 8. Deployment and portability
 
@@ -280,6 +294,10 @@ Moving to the Mac:
 No add-ons (Home Assistant Green, Zigbee or Z-Wave radios) are needed.
 
 ## 10. Build phases
+
+These phases were the first plan. The work is now built in the slices listed
+in [FEATURES.md](FEATURES.md), which put everything that needs no hardware
+first; the phases are kept for what each stage is for.
 
 Each phase ends with something that works and can be lived with.
 

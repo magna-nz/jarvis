@@ -1,0 +1,209 @@
+"""`jarvis ask`, with the orchestrator replaced by a canned HTTP answer."""
+
+import io
+import json
+
+import httpx
+import pytest
+
+from jarvis_orchestrator import cli
+
+
+class Run:
+    """Runs the command against a handler; keeps what it sent and printed."""
+
+    def __init__(self, handler=None) -> None:
+        self.sent: list[dict] = []
+        self.handler = handler or self.answer
+        self.options: dict = {}
+        self.out, self.err = io.StringIO(), io.StringIO()
+
+    def answer(self, request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        number = len(self.sent)
+        return httpx.Response(
+            200,
+            json={
+                "reply": f"Answer {number} to: {body['text']}",
+                "session_id": body.get("session_id") or "s-new",
+                "continue_listening": False,
+                "timings": {"total_ms": 1234, "llm_ms": 1200, "tool_ms": 0},
+            },
+        )
+
+    def _client(self, **options) -> httpx.Client:
+        self.options = options
+
+        def handle(request: httpx.Request) -> httpx.Response:
+            assert request.url.path == "/v1/converse" and request.method == "POST"
+            self.sent.append(json.loads(request.content))
+            return self.handler(request)
+
+        return httpx.Client(transport=httpx.MockTransport(handle), base_url=options["base_url"])
+
+    def __call__(self, *argv: str, stdin: list[str] | None = None) -> int:
+        return cli.main(
+            list(argv), stdin=stdin, stdout=self.out, stderr=self.err, client=self._client
+        )
+
+
+def test_one_question_prints_the_reply_and_the_timings_apart():
+    run = Run()
+    assert run("ask", "what", "time", "is", "it") == 0
+    assert run.sent == [{"text": "what time is it"}]
+    assert run.out.getvalue() == "Answer 1 to: what time is it\n"
+    assert run.err.getvalue().strip() == "1.23 s (LLM 1.20 s)"
+
+
+def test_tool_time_is_shown_when_there_was_any():
+    def with_tools(request):
+        return httpx.Response(
+            200,
+            json={
+                "reply": "Done.",
+                "session_id": "s",
+                "timings": {"total_ms": 2000, "llm_ms": 1500, "tool_ms": 450},
+            },
+        )
+
+    run = Run(with_tools)
+    assert run("ask", "lamp on") == 0
+    assert run.err.getvalue().strip() == "2.00 s (LLM 1.50 s, tools 0.45 s)"
+
+
+def test_room_and_session_are_passed_on():
+    run = Run()
+    assert run("ask", "--room", "kitchen", "--session", "abc", "lamp on") == 0
+    assert run.sent == [{"text": "lamp on", "room": "kitchen", "session_id": "abc"}]
+
+
+def test_quiet_prints_only_the_reply():
+    run = Run()
+    assert run("ask", "--quiet", "hi") == 0
+    assert run.out.getvalue() == "Answer 1 to: hi\n" and run.err.getvalue() == ""
+
+
+def test_json_prints_the_whole_answer_and_nothing_else():
+    run = Run()
+    assert run("ask", "--json", "hi") == 0
+    answer = json.loads(run.out.getvalue())
+    assert answer["reply"] == "Answer 1 to: hi" and answer["timings"]["total_ms"] == 1234
+    assert run.err.getvalue() == ""
+
+
+def test_an_answer_without_timings_is_still_printed():
+    run = Run(lambda request: httpx.Response(200, json={"reply": "Hi.", "session_id": "s"}))
+    assert run("ask", "hi") == 0
+    assert run.out.getvalue() == "Hi.\n" and run.err.getvalue() == ""
+
+
+def test_the_address_and_timeout_are_used_and_the_environment_is_not(monkeypatch):
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.invalid:1")
+    run = Run()
+    assert run("ask", "--url", "http://jarvis.test:9000", "--timeout", "3", "hi") == 0
+    assert run.options == {
+        "base_url": "http://jarvis.test:9000",
+        "timeout": 3.0,
+        "trust_env": False,
+    }
+
+
+def test_the_address_can_come_from_the_environment(monkeypatch):
+    monkeypatch.setenv("JARVIS_URL", "http://elsewhere.test:8700")
+    run = Run()
+    assert run("ask", "hi") == 0
+    assert run.options["base_url"] == "http://elsewhere.test:8700"
+
+
+def test_without_either_it_is_the_local_orchestrator(monkeypatch):
+    monkeypatch.delenv("JARVIS_URL", raising=False)
+    run = Run()
+    assert run("ask", "hi") == 0
+    assert run.options["base_url"] == "http://127.0.0.1:8700"
+
+
+def test_lines_on_standard_input_are_one_conversation():
+    run = Run()
+    assert run("ask", "--room", "office", stdin=["first\n", "\n", "  second  \n"]) == 0
+    assert run.sent == [
+        {"text": "first", "room": "office"},
+        {"text": "second", "room": "office", "session_id": "s-new"},
+    ]
+    assert run.out.getvalue() == "Answer 1 to: first\nAnswer 2 to: second\n"
+
+
+def test_a_conversation_goes_on_after_one_line_fails():
+    def flaky(request):
+        if json.loads(request.content)["text"] == "bad":
+            return httpx.Response(502, json={"error": "llm_failed", "message": "nonsense"})
+        return httpx.Response(200, json={"reply": "fine", "session_id": "s"})
+
+    run = Run(flaky)
+    assert run("ask", stdin=["bad\n", "good\n"]) == 1
+    assert run.out.getvalue() == "fine\n"
+    assert "nonsense (HTTP 502)" in run.err.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("response", "expected"),
+    [
+        (httpx.Response(503, json={"error": "llm_unavailable", "message": "the LLM is down"}),
+         "jarvis: the LLM is down (HTTP 503)"),
+        (httpx.Response(422, json={"error": "invalid_request"}), "invalid_request (HTTP 422)"),
+        (httpx.Response(500, text="<html>oops</html>"), "HTTP 500, and not an answer"),
+        (httpx.Response(200, json=["not", "an", "object"]), "not an answer"),
+        (httpx.Response(200, json={"session_id": "s"}), "no reply in it"),
+    ],
+)  # fmt: skip
+def test_an_error_is_explained_and_the_exit_status_says_so(response, expected):
+    run = Run(lambda request: response)
+    assert run("ask", "hi") == 1
+    assert run.out.getvalue() == ""
+    assert expected in run.err.getvalue()
+
+
+def test_an_orchestrator_that_is_not_running_is_said_plainly():
+    def refused(request):
+        raise httpx.ConnectError("connection refused")
+
+    run = Run(refused)
+    assert run("ask", "--url", "http://127.0.0.1:8700", "hi") == 1
+    message = run.err.getvalue()
+    assert "cannot reach the orchestrator at http://127.0.0.1:8700" in message
+    assert "uv run jarvis-orchestrator" in message
+
+
+def test_an_orchestrator_that_never_answers_is_said_plainly():
+    def slow(request):
+        raise httpx.ReadTimeout("too slow")
+
+    run = Run(slow)
+    assert run("ask", "hi") == 1
+    assert "did not answer in time" in run.err.getvalue()
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["ask", "--url", "ftp://x", "hi"],
+        ["ask", "--url", "not an address", "hi"],
+        ["ask", "--url", "http://", "hi"],
+        ["ask", "--timeout", "0", "hi"],
+        ["ask", "--timeout", "-1", "hi"],
+    ],
+)
+def test_wrong_use_is_refused_before_anything_is_sent(argv):
+    run = Run()
+    assert run(*argv) == 2
+    assert run.sent == [] and run.err.getvalue().startswith("jarvis: ")
+
+
+def test_no_command_or_an_unknown_option_is_a_usage_error(capsys):
+    assert cli.main([]) == 2
+    assert cli.main(["ask", "--nope"]) == 2
+    assert "usage: jarvis" in capsys.readouterr().err
+
+
+def test_help_exits_cleanly(capsys):
+    assert cli.main(["ask", "--help"]) == 0
+    assert "--room" in capsys.readouterr().out

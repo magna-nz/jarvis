@@ -56,6 +56,7 @@ The orchestrator is a Python package in `orchestrator/`, managed with `uv`;
 ```bash
 cd orchestrator
 uv run jarvis-orchestrator      # run it on port 8700; needs Ollama
+uv run jarvis ask "what time is it?"   # ask the running orchestrator from a terminal
 uv run pytest                   # unit and integration tests; needs nothing else
 uv run pytest -m live           # the same service against the real LLM; needs Ollama
 uv run ruff check . && uv run ruff format --check .

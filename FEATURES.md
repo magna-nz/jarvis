@@ -36,7 +36,7 @@ A feature's issue sits in the slice where it is finished. Its sub-issues sit in 
   Done when one command brings the services up on the Mac, and a typed question in Home Assistant's Assist box gets an answer from the stock pipeline.
 - [x] **C2. Orchestrator core** ([#2](https://github.com/magna-nz/jarvis/issues/2)) · slice 1
   Done when `POST /v1/converse` with a plain question returns an answer from the LLM, and the tests pass with a fake LLM.
-- [ ] **C3. Tool calling** ([#3](https://github.com/magna-nz/jarvis/issues/3)) · slice 1
+- [x] **C3. Tool calling** ([#3](https://github.com/magna-nz/jarvis/issues/3)) · slice 1
   Done when a fake tool server's tool is offered to the LLM, called, and its result is used in the reply, under test.
 - [ ] **C4. Jarvis agent for Home Assistant** ([#4](https://github.com/magna-nz/jarvis/issues/4)) · slice 1
   Done when Jarvis can be chosen as the conversation agent in a voice pipeline, and text typed into Assist reaches the orchestrator with the right room.
