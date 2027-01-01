@@ -170,7 +170,11 @@ def test_a_file_that_is_not_reminders_is_refused_without_its_path(tmp_path):
 
 @pytest.mark.parametrize(
     "schema",
-    ["CREATE TABLE reminders (id INTEGER)", "CREATE TABLE contacts (name TEXT)"],
+    [
+        "CREATE TABLE reminders (id INTEGER)",
+        "CREATE TABLE contacts (name TEXT)",
+        "CREATE VIEW other AS SELECT 1 AS one",
+    ],
 )
 def test_some_other_database_is_refused_and_left_as_it_was(tmp_path, schema):
     path = tmp_path / "other.db"
@@ -190,17 +194,26 @@ def test_a_store_that_would_keep_nothing_is_refused(nowhere):
         ReminderStore(nowhere)
 
 
-def test_a_write_that_fails_leaves_the_store_usable(store):
-    class Boom(Exception):
-        pass
-
-    with pytest.raises(Boom), store._lock, store._writing():
-        store._db.execute(
-            "INSERT INTO reminders (text, due, state, created) VALUES ('x', 1, 'pending', 1)"
-        )
-        raise Boom
-    assert store.listed(None) == []
-    assert store.add("ring Mum", SIX, now=NOW).text == "ring Mum"
+def test_a_write_that_fails_as_it_is_committed_leaves_the_store_usable(tmp_path):
+    path = tmp_path / "r.db"
+    ReminderStore(path).close()
+    # A rule that is only checked at the commit, and is broken by any reminder.
+    db = sqlite3.connect(path)
+    db.execute("CREATE TABLE owners (id INTEGER PRIMARY KEY)")
+    db.execute(
+        "CREATE TABLE checks (reminder INTEGER REFERENCES owners(id) DEFERRABLE INITIALLY DEFERRED)"
+    )
+    db.commit()
+    db.close()
+    store = ReminderStore(path)
+    try:
+        store._db.execute("PRAGMA foreign_keys = ON")
+        with pytest.raises(sqlite3.IntegrityError), store._lock, store._writing():
+            store._db.execute("INSERT INTO checks VALUES (12345)")
+        assert not store._db.in_transaction
+        assert store.add("ring Mum", SIX, now=NOW).text == "ring Mum"
+    finally:
+        store.close()
 
 
 def test_a_file_that_cannot_be_opened_is_refused(tmp_path):
@@ -356,8 +369,49 @@ async def test_a_failure_does_not_delay_one_due_just_after(store):
     # The next thing to do is the other reminder, in four seconds, not the retry.
     assert await scheduler.fire_due() == 4
     clock.now = SIX + 5
-    assert await scheduler.fire_due() == 26
+    # Then the moment the first becomes too late, which is before its retry.
+    assert await scheduler.fire_due() == pytest.approx(5.01)
     assert [said[0] for said in out.said] == [later.id]
+    clock.now = SIX + 10.01
+    assert await scheduler.fire_due() is None
+    assert [r.text for r in store.listed("missed")] == ["ring Mum"]
+
+
+async def test_time_spent_on_the_one_before_does_not_make_the_next_missed(store):
+    class SlowToFail(Recorder):
+        async def deliver(self, reminder, words):
+            if reminder.text == "first":
+                clock.now += 15
+                raise DeliveryError("no")
+            return await super().deliver(reminder, words)
+
+    clock, out = Clock(), SlowToFail()
+    store.add("first", SIX, now=NOW)
+    second = store.add("second", SIX + 1, now=NOW)
+    clock.now = SIX + 2
+    await Scheduler(store, out, late_seconds=10, clock=clock, monotonic=clock).fire_due()
+    assert [said[0] for said in out.said] == [second.id]
+
+
+async def test_a_deliverer_that_breaks_is_one_failure_and_keeps_its_words_out_of_the_log(
+    store, caplog
+):
+    class Breaks(Recorder):
+        async def deliver(self, reminder, words):
+            if reminder.text == "ring the clinic":
+                raise RuntimeError(f"could not say {words}")
+            return await super().deliver(reminder, words)
+
+    clock, out = Clock(), Breaks()
+    broken = store.add("ring the clinic", SIX, now=NOW)
+    fine = store.add("feed the cat", SIX, now=NOW)
+    clock.now = SIX + 1
+    with caplog.at_level(logging.DEBUG):
+        assert await Scheduler(store, out, clock=clock, monotonic=clock).fire_due() == 30
+    assert [said[0] for said in out.said] == [fine.id]
+    assert store.get(broken.id).state == "pending"
+    assert "the delivery broke (RuntimeError)" in caplog.text
+    assert "clinic" not in caplog.text
 
 
 async def test_one_cancelled_while_another_is_being_spoken_is_not_said(store):
@@ -499,4 +553,4 @@ async def test_the_scheduler_survives_a_deliverer_that_breaks(store, caplog):
         assert len(out.said) == 1
     finally:
         await scheduler.stop()
-    assert "the reminder scheduler failed" in caplog.text
+    assert "the delivery broke (RuntimeError)" in caplog.text

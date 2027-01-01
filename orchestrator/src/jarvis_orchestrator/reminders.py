@@ -139,11 +139,9 @@ class ReminderStore:
                 raise ReminderStoreError(
                     _cannot_use(path, "was written by a newer version of the orchestrator")
                 )
-            tables = {
-                row[0]
-                for row in self._db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
-            }
-            if tables - {"sqlite_sequence"} and "reminders" not in tables:
+            # Tables, views and anything else it holds.
+            things = {row[0] for row in self._db.execute("SELECT name FROM sqlite_master")}
+            if things - {"sqlite_sequence"} and "reminders" not in things:
                 # Some other database: not ours to add a table to.
                 raise ReminderStoreError(_cannot_use(path, "is not a file of reminders"))
             self._db.execute(
@@ -367,9 +365,8 @@ class Scheduler:
     async def fire_due(self) -> float | None:
         """Delivers what is due now. Returns the seconds until there is more
         to do, or None when nothing is waiting."""
-        for found in await asyncio.to_thread(self._store.due, self._clock()):
-            if self._retry_at.get(found.id, 0.0) > self._monotonic():
-                continue
+        started = self._clock()
+        for found in await asyncio.to_thread(self._store.due, started):
             # Read again: delivering the ones before it took time, and it may
             # have been cancelled meanwhile.
             reminder = await asyncio.to_thread(self._store.get, found.id)
@@ -377,18 +374,27 @@ class Scheduler:
             if reminder is None or reminder.state != "pending" or reminder.due > now:
                 continue
             late = now - reminder.due
-            if late > self._late_seconds:
+            # Judged by when this pass began: the time spent delivering the
+            # ones before it is not its own lateness.
+            if started - reminder.due > self._late_seconds:
                 self._retry_at.pop(reminder.id, None)
                 await self._finish(reminder, "missed", late=late)
+                continue
+            if self._retry_at.get(reminder.id, 0.0) > self._monotonic():
                 continue
             try:
                 how = await self._deliverer.deliver(reminder, spoken(reminder, now))
             except DeliveryError as error:
-                self._retry_at[reminder.id] = self._monotonic() + self._retry_seconds
-                log.warning("reminder %d not delivered yet: %s", reminder.id, error)
+                problem = str(error)
+            except Exception as error:
+                # Only what kind of error: its message could carry the words.
+                problem = f"the delivery broke ({type(error).__name__})"
+            else:
+                self._retry_at.pop(reminder.id, None)
+                await self._finish(reminder, "delivered", late=late, how=how)
                 continue
-            self._retry_at.pop(reminder.id, None)
-            await self._finish(reminder, "delivered", late=late, how=how)
+            self._retry_at[reminder.id] = self._monotonic() + self._retry_seconds
+            log.warning("reminder %d not delivered yet: %s", reminder.id, problem)
         return await self._until_next()
 
     async def _until_next(self) -> float | None:
@@ -396,10 +402,16 @@ class Scheduler:
         waiting = {reminder.id for reminder in pending}
         self._retry_at = {id_: at for id_, at in self._retry_at.items() if id_ in waiting}
         now, monotonic = self._clock(), self._monotonic()
-        waits = [
-            max(0.0, reminder.due - now, self._retry_at.get(reminder.id, monotonic) - monotonic)
-            for reminder in pending
-        ]
+        waits = []
+        for reminder in pending:
+            wait = max(0.0, reminder.due - now)
+            retry_at = self._retry_at.get(reminder.id)
+            if retry_at is not None:
+                # Its next try, or the moment it becomes too late to try:
+                # whichever comes first. Just past that moment, not on it.
+                gone = max(0.0, reminder.due + self._late_seconds - now) + 0.01
+                wait = min(max(wait, retry_at - monotonic), gone)
+            waits.append(wait)
         return min(waits) if waits else None
 
     async def _finish(
