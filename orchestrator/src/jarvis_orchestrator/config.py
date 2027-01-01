@@ -58,9 +58,17 @@ class Settings(BaseSettings):
             raise ValueError(f"is not a usable address: {error}") from error
         if not host:
             raise ValueError("must name a host")
-        if parts.query or parts.fragment:
+        if "?" in value or "#" in value:
             # The path of each call is added to the end of this address.
             raise ValueError("must not have a query or a fragment")
+        return value
+
+    @field_validator("llm_api_key")
+    @classmethod
+    def _key_fits_a_header(cls, value: str) -> str:
+        value = value.strip()
+        if not value.isascii() or any(c.isspace() for c in value):
+            raise ValueError("must be plain ASCII with no spaces")
         return value
 
     @field_validator("llm_reasoning_effort")

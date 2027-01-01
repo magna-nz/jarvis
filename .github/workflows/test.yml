@@ -28,6 +28,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
+          python-version: "3.12"
           cache-dependency-glob: orchestrator/uv.lock
       - name: Install
         run: uv sync --locked

@@ -379,3 +379,90 @@ def test_settings_in_lower_case_are_also_kept_out_of_tests():
     import os
 
     assert not [name for name in os.environ if name.upper() == "MAX_TEXT_LENGTH"]
+
+
+# --- found by the verifier
+
+
+async def test_the_deadline_holds_when_nothing_arrives_at_all():
+    async def never(request):
+        await asyncio.sleep(30)
+        return httpx.Response(200, json=completion("late"))
+
+    llm = OpenAICompatibleLLM(
+        "http://llm.test/v1", "m", timeout_seconds=0.1, transport=httpx.MockTransport(never)
+    )
+    started = asyncio.get_running_loop().time()
+    with pytest.raises(LLMUnavailable, match="did not answer within"):
+        await llm.complete(ASK)
+    assert asyncio.get_running_loop().time() - started < 2
+
+
+async def test_cancellation_wins_over_a_timeout_raised_while_closing():
+    stream = Chunks([b" "] * 100, pause=0.05, close_error=httpx.ReadTimeout("slow close"))
+    task = asyncio.create_task(llm_with(stream).complete(ASK))
+    await asyncio.sleep(0.1)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+async def test_a_reply_of_only_reasoning_leaves_the_history_alone():
+    llm = FakeLLM("<think>hmm</think>", "Paris.")
+    j = orch(llm)
+    with pytest.raises(LLMError):
+        await j.converse("first", session_id="a")
+    await j.converse("second", session_id="a")
+    assert [m["content"] for m in llm.calls[1][1:]] == ["second"]
+
+
+@pytest.mark.parametrize(
+    "body", [b'{"text":"\xff"}', b"[" * 100_000, b'{"text":' + b"9" * 5000 + b"}", b"{nope"]
+)
+def test_every_unparseable_body_is_a_422_in_the_usual_shape(body):
+    llm = FakeLLM()
+    with TestClient(create_app(Settings(_env_file=None), llm=llm)) as http:
+        r = http.post("/v1/converse", content=body, headers={"content-type": "application/json"})
+    assert r.status_code == 422 and r.json()["error"] == "invalid_request", r.text
+    assert llm.calls == []
+
+
+def test_unknown_paths_and_wrong_methods_use_the_usual_error_shape():
+    with TestClient(create_app(Settings(_env_file=None), llm=FakeLLM())) as http:
+        assert http.get("/nope").json() == {"error": "not_found", "message": "Not Found"}
+        wrong = http.get("/v1/converse")
+        assert wrong.status_code == 405 and wrong.json()["error"] == "method_not_allowed"
+
+
+@pytest.mark.parametrize(
+    "room",
+    [
+        "Daniel\u2019s room",
+        "\u0627\u062a\u0627\u0642\u200c\u062e\u0648\u0627\u0628",
+        "\u05d7\u05d3\u05e8 \u05d2\u05f3",
+    ],
+)
+def test_room_names_keep_curly_apostrophes_joiners_and_geresh(room):
+    assert f"from the {room}." in build_system_prompt(room=room, now=NOW)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"llm_base_url": "http://host/v1?"},
+        {"llm_base_url": "http://host/v1#"},
+        {"llm_api_key": "cl\u00e9"},
+    ],
+)
+def test_settings_found_by_the_verifier_are_refused(bad):
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, **bad)
+
+
+def test_the_startup_log_does_not_show_a_password_in_the_address(caplog):
+    settings = Settings(_env_file=None, llm_base_url="http://user:hunter2@llm.test/v1")
+    with caplog.at_level("INFO"), TestClient(create_app(settings)):
+        pass
+    assert "llm.test" in caplog.text and "hunter2" not in caplog.text

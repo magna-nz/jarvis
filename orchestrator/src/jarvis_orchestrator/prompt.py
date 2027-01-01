@@ -52,4 +52,6 @@ def _plain(value: str) -> str:
 def _is_plain(char: str) -> bool:
     # Letters, the marks that many scripts spell with, and decimal digits.
     category = unicodedata.category(char)
-    return category[0] in "LM" or category == "Nd" or char in "-'"
+    # Plus the hyphen, both apostrophes, the Hebrew geresh and gershayim, and
+    # the two joiners that Persian and the Indic scripts are spelt with.
+    return category[0] in "LM" or category == "Nd" or char in "-'\u2019\u05f3\u05f4\u200c\u200d"

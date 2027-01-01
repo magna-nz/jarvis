@@ -5,10 +5,12 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime
 
+import httpx
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .config import Settings
 from .llm import LLM, LLMError, LLMUnavailable, OpenAICompatibleLLM
@@ -94,7 +96,12 @@ def create_app(
             max_count=settings.session_max_count,
         )
         app.state.orchestrator = Orchestrator(llm or owned, sessions, now=now)
-        log.info("orchestrator ready: model=%s at %s", settings.llm_model, settings.llm_base_url)
+        # The host only: the address may carry a user name and password.
+        log.info(
+            "orchestrator ready: model=%s at %s",
+            settings.llm_model,
+            httpx.URL(settings.llm_base_url).host,
+        )
         try:
             yield
         finally:
@@ -111,6 +118,20 @@ def create_app(
         where = ".".join(str(part) for part in first.get("loc", ()) if part != "body")
         reason = str(first.get("msg", "not valid")).removeprefix("Value error, ")
         return _error(422, "invalid_request", f"{where}: {reason}" if where else reason)
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error(request: Request, error: StarletteHTTPException) -> JSONResponse:
+        # A body that cannot be parsed at all, an unknown path, a wrong
+        # method: the same shape as every other error. A body that cannot be
+        # parsed is an invalid request like any other, so it is a 422 too.
+        if error.status_code == 400:
+            return _error(422, "invalid_request", "the body is not valid JSON")
+        codes = {404: "not_found", 405: "method_not_allowed"}
+        code = codes.get(error.status_code, "error")
+        response = _error(error.status_code, code, str(error.detail))
+        if error.headers:
+            response.headers.update(error.headers)
+        return response
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:

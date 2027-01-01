@@ -70,15 +70,14 @@ class OpenAICompatibleLLM:
             # would never trip it. This one covers the whole answer.
             async with asyncio.timeout_at(deadline):
                 status, raw = await self._post(body, deadline)
-        except (TimeoutError, httpx.TimeoutException) as error:
-            raise self._too_slow() from error
         except (httpx.HTTPError, OSError) as error:
             # Closing a connection can itself fail, and that failure arrives
             # in place of whatever ended the call. Say what really happened.
             task = asyncio.current_task()
             if task is not None and task.cancelling():
                 raise asyncio.CancelledError from error
-            if loop.time() >= deadline:
+            timed_out = isinstance(error, TimeoutError | httpx.TimeoutException)
+            if timed_out or loop.time() >= deadline:
                 raise self._too_slow() from error
             raise LLMUnavailable(f"the LLM could not be reached: {error}") from error
 
