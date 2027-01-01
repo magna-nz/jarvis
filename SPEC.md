@@ -215,9 +215,18 @@ its own address, so moving a part means changing a host name.
 | Orchestrator | 8700 | Proposed |
 | Music Assistant | 8095 | |
 
+Every address, port and image version is in `deploy/.env`. Home Assistant
+reaches Ollama by the name `ollama.internal`, which the compose file points at
+whatever `OLLAMA_HOST_IP` says, so moving Ollama changes one line. The name has
+to end in `.internal`: an Ollama listening only on its own machine refuses
+requests addressed to a name it does not recognise.
+
+Slice 1 is built on the Mac first, with Home Assistant, Whisper and Piper in
+containers and Ollama native. See `deploy/README.md`.
+
 Moving to the Mac:
 
-- Containers on macOS cannot use the GPU. Ollama and Whisper run natively there; everything else can stay in containers.
+- Containers on macOS cannot use the GPU. Ollama runs natively there. Whisper runs in its container on the CPU, which is enough while input is typed; run it natively if spoken latency needs it. Everything else can stay in containers.
 - Parts can move one at a time. The LLM on the Mac with speech still on the PC is a valid arrangement.
 - The pucks only know Home Assistant's address and are unaffected.
 

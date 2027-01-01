@@ -1,0 +1,51 @@
+# The reused services: Home Assistant, Whisper and Piper.
+# Ollama runs natively on the host so it can use the GPU; see README.md.
+#
+# Every address, port and version comes from .env (copy .env.example).
+# Ports are published explicitly rather than using host networking, which
+# does not behave on macOS as it does on Linux.
+
+name: jarvis
+
+services:
+  homeassistant:
+    image: ${HA_IMAGE:?set HA_IMAGE in .env}
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:?set TZ in .env}
+    volumes:
+      - ./homeassistant:/config
+    ports:
+      - "${BIND_ADDRESS:?set BIND_ADDRESS in .env}:${HA_PORT:?set HA_PORT in .env}:8123"
+    extra_hosts:
+      # Home Assistant reaches the natively running Ollama as "ollama.internal".
+      # The ".internal" ending matters: an Ollama listening only on its own
+      # machine refuses requests addressed to a name it does not recognise.
+      - "ollama.internal:${OLLAMA_HOST_IP:?set OLLAMA_HOST_IP in .env}"
+    depends_on:
+      - whisper
+      - piper
+
+  whisper:
+    image: ${WHISPER_IMAGE:?set WHISPER_IMAGE in .env}
+    restart: unless-stopped
+    environment:
+      WYO_WHISPER_MODEL: ${WHISPER_MODEL:?set WHISPER_MODEL in .env}
+      WYO_WHISPER_LANGUAGE: ${WHISPER_LANGUAGE:?set WHISPER_LANGUAGE in .env}
+    volumes:
+      - whisper-data:/data
+    ports:
+      - "${BIND_ADDRESS}:${WHISPER_PORT:?set WHISPER_PORT in .env}:10300"
+
+  piper:
+    image: ${PIPER_IMAGE:?set PIPER_IMAGE in .env}
+    restart: unless-stopped
+    command: ["--voice", "${PIPER_VOICE:?set PIPER_VOICE in .env}"]
+    volumes:
+      - piper-data:/data
+    ports:
+      - "${BIND_ADDRESS}:${PIPER_PORT:?set PIPER_PORT in .env}:10200"
+
+volumes:
+  whisper-data:
+  piper-data:

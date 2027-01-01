@@ -375,33 +375,47 @@ sequenceDiagram
 <div class="prose">
 <div class="eyebrow">Where it runs</div>
 <h2>Deployment <a class="anchor" href="#deployment" aria-label="Link to this section">#</a></h2>
-<p class="lede">Everything on one always-on PC to begin with, arranged so any part can move.</p>
+<p class="lede">Built on a Mac, bound for one always-on PC, arranged so any part can move.</p>
 
-<p>The server is a PC with an RTX 3080 Ti. Its 12 GB of video memory holds Whisper, Piper and a mid-sized LLM together. Every part is a network service with its own address, so no part assumes another is on the same machine.</p>
+<p>The server will be a PC with an RTX 3080 Ti. Its 12 GB of video memory holds Whisper, Piper and a mid-sized LLM together. Every part is a network service with its own address, so no part assumes another is on the same machine.</p>
 
-<div class="table-wrap"><table><thead><tr><th>Service</th><th>Port</th><th>Uses the GPU</th></tr></thead><tbody>
-<tr><td>Home Assistant</td><td class="num">8123</td><td>No</td></tr>
-<tr><td>Whisper</td><td class="num">10300</td><td>Yes</td></tr>
-<tr><td>Piper</td><td class="num">10200</td><td>No</td></tr>
-<tr><td>Ollama</td><td class="num">11434</td><td>Yes</td></tr>
-<tr><td>Orchestrator</td><td class="num">8700</td><td>No</td></tr>
-<tr><td>Music Assistant</td><td class="num">8095</td><td>No</td></tr>
+<h3>What runs today</h3>
+<p>The platform is up on the development Mac. One command, <code>docker compose up -d</code> in <code>deploy/</code>, starts Home Assistant, Whisper and Piper. Ollama runs natively beside them, because a container on a Mac cannot use the GPU, and Home Assistant reaches it by the name <code>ollama.internal</code>. Whisper runs in its container on the CPU for now. Home Assistant's demo devices stand in for real ones. The steps are in <a href="https://github.com/magna-nz/jarvis/blob/main/deploy/README.md"><code>deploy/README.md</code></a>.</p>
+
+<p>A new machine is set up with one command, <code>./setup.sh</code>. It checks Docker and Ollama, pulls the model, starts the containers, and tests that each part can reach the parts it talks to, logging every check with its time. It then configures Home Assistant through its API: your account, the Whisper, Piper and Ollama connections and the voice pipeline, ending with a typed question to prove the path. A second script, <code>move-state.sh</code>, carries an existing Home Assistant's setup and history to another machine as one file.</p>
+
+<div class="table-wrap"><table><thead><tr><th>Service</th><th>Port</th><th>Runs</th><th>Uses the GPU</th><th>Status</th></tr></thead><tbody>
+<tr><td>Home Assistant</td><td class="num">8123</td><td>Docker</td><td>No</td><td>Running</td></tr>
+<tr><td>Whisper</td><td class="num">10300</td><td>Docker</td><td>On the PC</td><td>Running</td></tr>
+<tr><td>Piper</td><td class="num">10200</td><td>Docker</td><td>No</td><td>Running</td></tr>
+<tr><td>Ollama</td><td class="num">11434</td><td>Natively</td><td>Yes</td><td>Running</td></tr>
+<tr><td>Orchestrator</td><td class="num">8700</td><td>To be decided</td><td>No</td><td>Not built</td></tr>
+<tr><td>Music Assistant</td><td class="num">8095</td><td>Docker</td><td>No</td><td>Not built</td></tr>
 </tbody></table></div>
 
-<h3>Moving to the Mac</h3>
+<h3>Moving between the Mac and the PC</h3>
 <ul>
-<li>Parts can move one at a time. The LLM on the Mac with speech still on the PC is a valid arrangement.</li>
-<li>Containers on macOS cannot reach the GPU, so Ollama and Whisper run natively there. Everything else can stay in containers.</li>
+<li>Every address, port and image version is in one <code>.env</code> file. The compose file hard-codes none of them.</li>
+<li>Parts can move one at a time. The LLM on the Mac with speech on the PC is a valid arrangement: one line, <code>OLLAMA_HOST_IP</code>, changes.</li>
+<li>Containers on macOS cannot reach the GPU, so Ollama runs natively there. On the PC, Whisper gets the GPU from an image built for it.</li>
+<li>Home Assistant's account, connections and voice pipeline move as one archive: <code>move-state.sh export</code> on one machine, <code>import</code> on the other.</li>
 <li>The pucks only know Home Assistant's address, so they are unaffected.</li>
 </ul>
 </div>
-<div class="rail"><div class="codeblock"><div class="cb-head"><span class="cb-title">.env · everything on the PC</span><span class="cb-lang">bash</span></div><pre><code class="language-bash">HOME_ASSISTANT_URL="http://pc.local:8123"
-LLM_BASE_URL="http://pc.local:11434/v1"
-LLM_MODEL="to-be-chosen"</code></pre></div>
-<div class="codeblock"><div class="cb-head"><span class="cb-title">.env · model moved to the Mac</span><span class="cb-lang">bash</span></div><pre><code class="language-bash">HOME_ASSISTANT_URL="http://pc.local:8123"
-LLM_BASE_URL="http://mac.local:11434/v1"
-LLM_MODEL="to-be-chosen"</code></pre></div>
-<p class="rail-note">Illustrative. One line changes.</p></div>
+<div class="rail"><div class="codeblock"><div class="cb-head"><span class="cb-title">deploy/.env · on the Mac</span><span class="cb-lang">bash</span></div><pre><code class="language-bash">BIND_ADDRESS=127.0.0.1
+
+HA_PORT=8123
+WHISPER_PORT=10300
+WHISPER_MODEL=base-int8
+PIPER_PORT=10200
+PIPER_VOICE=en_GB-alan-medium
+
+OLLAMA_HOST_IP=host-gateway
+OLLAMA_PORT=11434
+OLLAMA_MODEL=qwen3:8b</code></pre></div>
+<div class="codeblock"><div class="cb-head"><span class="cb-title">deploy/.env · PC, model left on the Mac</span><span class="cb-lang">bash</span></div><pre><code class="language-bash">BIND_ADDRESS=0.0.0.0
+OLLAMA_HOST_IP=192.168.1.20</code></pre></div>
+<p class="rail-note">From <code>deploy/.env.example</code>, image versions left out. The second block shows only the lines that differ; the address is an example. The model is provisional.</p></div>
 </div>
 </section>
 

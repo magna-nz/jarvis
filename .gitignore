@@ -1,2 +1,16 @@
 .DS_Store
+
+# Real addresses and settings. Only .env.example is committed.
 .env
+
+# Home Assistant writes its database, logs, secrets and UI-made settings next
+# to configuration.yaml. Only configuration.yaml is committed.
+deploy/homeassistant/*
+!deploy/homeassistant/configuration.yaml
+
+# Archives made by deploy/move-state.sh. They hold a password hash and login
+# tokens.
+deploy/jarvis-ha-state-*.tar.gz
+
+# The record setup.sh keeps of each run.
+deploy/setup.log
