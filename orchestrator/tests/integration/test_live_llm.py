@@ -44,7 +44,11 @@ def settings(tmp_path_factory) -> Settings:
     # reaches the real Home Assistant, and a test must not switch real lights.
     no_tools = tmp_path_factory.mktemp("no-tools") / "tools.toml"
     no_tools.write_text("")
-    return settings.model_copy(update={"tools_config": str(no_tools)})
+    # Nor the real reminders, and nothing a test does may reach a real room.
+    reminders = tmp_path_factory.mktemp("reminders") / "reminders.db"
+    return settings.model_copy(
+        update={"tools_config": str(no_tools), "reminders_file": str(reminders), "ha_url": ""}
+    )
 
 
 @pytest.fixture(scope="module")

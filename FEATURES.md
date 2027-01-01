@@ -21,8 +21,8 @@ Labels on GitHub: [`component`](https://github.com/magna-nz/jarvis/labels/compon
 
 | Slice | Contents | State |
 |---|---|---|
-| [1. Typed end to end](https://github.com/magna-nz/jarvis/milestone/1) | C1, C2, C3, C4, C5 · F1 (typed), F2 (demo lights) | In progress |
-| [2. Reminders and model choice](https://github.com/magna-nz/jarvis/milestone/2) | C6, C7 · F3 (without speech) | Planned |
+| [1. Typed end to end](https://github.com/magna-nz/jarvis/milestone/1) | C1, C2, C3, C4, C5 · F1 (typed), F2 (demo lights) | Done |
+| [2. Reminders and model choice](https://github.com/magna-nz/jarvis/milestone/2) | C6, C7 · F3 (without speech) | In progress |
 | [3. First room](https://github.com/magna-nz/jarvis/milestone/3) | C8 · F1 (spoken), F2 (real device), F3 (spoken), F4 | Waiting for the puck |
 | [4. Music](https://github.com/magna-nz/jarvis/milestone/4) | C9 · F5 | Waiting for the puck and a speaker |
 | [5. Whole house](https://github.com/magna-nz/jarvis/milestone/5) | F6, F7 | Later |

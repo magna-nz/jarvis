@@ -1,0 +1,397 @@
+"""Reminders: what is kept, what is said, and when the scheduler fires."""
+
+import asyncio
+import json
+import logging
+import sqlite3
+from datetime import datetime
+
+import pytest
+
+from jarvis_orchestrator.reminders import (
+    DeliveryError,
+    LogOnly,
+    Reminder,
+    ReminderError,
+    ReminderStore,
+    ReminderStoreError,
+    Scheduler,
+    clock_time,
+    spoken,
+)
+
+# Monday 4 January 2027, 2 PM, local time.
+NOW = datetime(2027, 1, 4, 14, 0).timestamp()
+SIX = datetime(2027, 1, 4, 18, 0).timestamp()
+
+
+@pytest.fixture
+def store(tmp_path):
+    store = ReminderStore(tmp_path / "reminders.db")
+    yield store
+    store.close()
+
+
+class Clock:
+    def __init__(self, now: float = NOW) -> None:
+        self.now = now
+
+    def __call__(self) -> float:
+        return self.now
+
+
+class Recorder:
+    """A deliverer that remembers what it was given, and can be made to fail."""
+
+    def __init__(self, how: str = "announced") -> None:
+        self.how = how
+        self.said: list[tuple[int, str]] = []
+        self.failing = False
+
+    async def deliver(self, reminder: Reminder, words: str) -> str:
+        if self.failing:
+            raise DeliveryError("nothing to speak through")
+        self.said.append((reminder.id, words))
+        return self.how
+
+
+# --- the store
+
+
+def test_a_reminder_is_kept_as_it_was_given(store):
+    made = store.add("ring Mum", SIX, now=NOW, room="Kitchen", satellite_id="assist_satellite.k")
+    assert made.state == "pending"
+    assert (made.text, made.due, made.room, made.satellite_id) == (
+        "ring Mum",
+        SIX,
+        "Kitchen",
+        "assist_satellite.k",
+    )
+    assert store.get(made.id) == made
+    assert store.listed() == [made]
+
+
+def test_a_reminder_outlives_the_store_that_made_it(tmp_path):
+    path = tmp_path / "reminders.db"
+    first = ReminderStore(path)
+    made = first.add("ring Mum", SIX, now=NOW)
+    first.close()
+    second = ReminderStore(path)
+    try:
+        assert second.listed() == [made]
+    finally:
+        second.close()
+
+
+def test_the_words_are_tidied(store):
+    assert store.add("  ring\n  Mum  ", SIX, now=NOW).text == "ring Mum"
+
+
+@pytest.mark.parametrize(
+    ("text", "due", "message"),
+    [
+        ("   ", SIX, "needs something to say"),
+        ("x" * 201, SIX, "at most 200 characters"),
+        ("ring Mum", NOW, "already passed"),
+        ("ring Mum", NOW - 60, "already passed"),
+        ("ring Mum", NOW + 367 * 24 * 3600, "a year ahead"),
+    ],
+)
+def test_a_reminder_that_cannot_be_made_says_why(store, text, due, message):
+    with pytest.raises(ReminderError, match=message):
+        store.add(text, due, now=NOW)
+    assert store.listed(None) == []
+
+
+def test_only_so_many_may_wait_at_once(tmp_path):
+    store = ReminderStore(tmp_path / "r.db", max_pending=2)
+    try:
+        first = store.add("one", SIX, now=NOW)
+        store.add("two", SIX, now=NOW)
+        with pytest.raises(ReminderError, match="already 2 reminders waiting"):
+            store.add("three", SIX, now=NOW)
+        # One that is over with makes room.
+        store.finish(first.id, "cancelled", now=NOW)
+        store.add("three", SIX, now=NOW)
+    finally:
+        store.close()
+
+
+def test_due_reminders_come_oldest_first_and_only_pending(store):
+    late = store.add("late", NOW + 20, now=NOW)
+    early = store.add("early", NOW + 10, now=NOW)
+    store.add("not yet", NOW + 100, now=NOW)
+    gone = store.add("cancelled", NOW + 5, now=NOW)
+    store.finish(gone.id, "cancelled", now=NOW)
+    assert [r.id for r in store.due(NOW + 20)] == [early.id, late.id]
+    assert store.next_due() == NOW + 10
+
+
+def test_the_first_to_finish_a_reminder_wins(store):
+    made = store.add("ring Mum", SIX, now=NOW)
+    done = store.finish(made.id, "delivered", now=SIX + 1, how="announced")
+    assert (done.state, done.finished, done.how) == ("delivered", SIX + 1, "announced")
+    assert store.finish(made.id, "cancelled", now=SIX + 2) is None
+    assert store.get(made.id).state == "delivered"
+    assert store.finish(999, "cancelled", now=NOW) is None
+    assert store.next_due() is None
+
+
+def test_listing_by_state(store):
+    a = store.add("a", SIX, now=NOW)
+    b = store.add("b", SIX + 1, now=NOW)
+    store.finish(a.id, "missed", now=SIX)
+    assert [r.id for r in store.listed("pending")] == [b.id]
+    assert [r.id for r in store.listed("missed")] == [a.id]
+    assert [r.id for r in store.listed(None)] == [a.id, b.id]
+
+
+def test_old_finished_reminders_are_forgotten_and_waiting_ones_never(store):
+    old = store.add("old", NOW + 1, now=NOW)
+    store.finish(old.id, "delivered", now=NOW + 1)
+    recent = store.add("recent", NOW + 2, now=NOW)
+    waiting = store.add("waiting", NOW + 3, now=NOW)
+    later = NOW + 31 * 24 * 3600
+    store.finish(recent.id, "delivered", now=later - 60)
+    assert store.forget_old(later) == 1
+    assert [r.id for r in store.listed(None)] == [recent.id, waiting.id]
+
+
+def test_a_file_that_is_not_reminders_is_refused_without_its_path(tmp_path):
+    path = tmp_path / "secret-place" / "notes.txt"
+    path.parent.mkdir()
+    path.write_text("these are not reminders, " * 100)
+    with pytest.raises(ReminderStoreError) as error:
+        ReminderStore(path)
+    assert "notes.txt" in str(error.value)
+    assert "secret-place" not in str(error.value)
+
+
+def test_a_file_that_cannot_be_opened_is_refused(tmp_path):
+    with pytest.raises(ReminderStoreError, match="cannot be opened"):
+        ReminderStore(tmp_path / "no-such-directory" / "reminders.db")
+
+
+def test_a_file_from_a_newer_version_is_refused(tmp_path):
+    path = tmp_path / "r.db"
+    db = sqlite3.connect(path)
+    db.execute("PRAGMA user_version = 99")
+    db.close()
+    with pytest.raises(ReminderStoreError, match="newer version"):
+        ReminderStore(path)
+
+
+# --- what is said
+
+
+def reminder(text: str = "ring Mum", due: float = SIX) -> Reminder:
+    return Reminder(1, text, due, None, None, "pending", NOW)
+
+
+def test_a_reminder_on_time_is_just_said():
+    assert spoken(reminder(), SIX + 2) == "Reminder: ring Mum."
+    assert spoken(reminder("Ring Mum!"), SIX) == "Reminder: Ring Mum."
+
+
+def test_a_late_reminder_says_when_it_was_due():
+    assert spoken(reminder(), SIX + 20 * 60) == "A reminder that was due at 6 PM: ring Mum."
+
+
+@pytest.mark.parametrize(
+    ("moment", "said"),
+    [
+        (datetime(2027, 1, 4, 18, 0), "6 PM"),
+        (datetime(2027, 1, 4, 18, 5), "6:05 PM"),
+        (datetime(2027, 1, 4, 0, 30), "12:30 AM"),
+        (datetime(2027, 1, 4, 12, 0), "12 PM"),
+        (datetime(2027, 1, 3, 23, 0), "11 PM yesterday"),
+        (datetime(2027, 1, 5, 7, 0), "7 AM tomorrow"),
+        (datetime(2027, 1, 9, 9, 15), "9:15 AM on Saturday 9 January"),
+    ],
+)
+def test_times_are_said_for_the_ear(moment, said):
+    assert clock_time(moment.timestamp(), NOW) == said
+
+
+# --- the scheduler
+
+
+async def test_nothing_fires_before_its_time(store):
+    clock, out = Clock(), Recorder()
+    store.add("ring Mum", SIX, now=NOW)
+    wait = await Scheduler(store, out, clock=clock).fire_due()
+    assert out.said == []
+    assert wait == SIX - NOW
+
+
+async def test_a_due_reminder_is_delivered_once(store):
+    clock, out = Clock(), Recorder()
+    made = store.add("ring Mum", SIX, now=NOW)
+    scheduler = Scheduler(store, out, clock=clock)
+    clock.now = SIX + 1
+    assert await scheduler.fire_due() is None
+    assert out.said == [(made.id, "Reminder: ring Mum.")]
+    assert (store.get(made.id).state, store.get(made.id).how) == ("delivered", "announced")
+    await scheduler.fire_due()
+    assert len(out.said) == 1
+
+
+async def test_one_found_late_says_so(store):
+    clock, out = Clock(), Recorder()
+    store.add("ring Mum", SIX, now=NOW)
+    clock.now = SIX + 30 * 60
+    await Scheduler(store, out, clock=clock).fire_due()
+    assert out.said[0][1] == "A reminder that was due at 6 PM: ring Mum."
+
+
+async def test_one_found_too_late_is_missed_and_not_said(store, caplog):
+    clock, out = Clock(), Recorder()
+    made = store.add("ring Mum", SIX, now=NOW)
+    clock.now = SIX + 3601
+    with caplog.at_level(logging.INFO, logger="jarvis_orchestrator.reminders"):
+        await Scheduler(store, out, late_seconds=3600, clock=clock).fire_due()
+    assert out.said == []
+    assert store.get(made.id).state == "missed"
+    (line,) = [r.getMessage() for r in caplog.records if r.getMessage().startswith("reminder {")]
+    record = json.loads(line.removeprefix("reminder "))
+    assert record == {
+        "id": made.id,
+        "state": "missed",
+        "how": None,
+        "room": None,
+        "late_s": 3601.0,
+        "text": "ring Mum",
+    }
+
+
+async def test_exactly_at_the_limit_is_still_said(store):
+    clock, out = Clock(), Recorder()
+    store.add("ring Mum", SIX, now=NOW)
+    clock.now = SIX + 3600
+    await Scheduler(store, out, late_seconds=3600, clock=clock).fire_due()
+    assert len(out.said) == 1
+
+
+async def test_a_failed_delivery_is_tried_again_then_given_up_on(store):
+    clock, out = Clock(), Recorder()
+    made = store.add("ring Mum", SIX, now=NOW)
+    later = store.add("feed the cat", SIX + 5, now=NOW)
+    scheduler = Scheduler(store, out, late_seconds=600, retry_seconds=30, clock=clock)
+    out.failing = True
+    clock.now = SIX + 1
+    # Not sooner than the retry, though the other one is due in four seconds.
+    assert await scheduler.fire_due() == 30
+    assert store.get(made.id).state == "pending"
+    out.failing = False
+    clock.now = SIX + 31
+    await scheduler.fire_due()
+    assert [said[0] for said in out.said] == [made.id, later.id]
+    # One that never gets through is missed once its moment has gone.
+    stuck = store.add("water the plants", clock.now + 10, now=clock.now)
+    out.failing = True
+    clock.now += 20
+    await scheduler.fire_due()
+    assert store.get(stuck.id).state == "pending"
+    clock.now += 601
+    await scheduler.fire_due()
+    assert store.get(stuck.id).state == "missed"
+
+
+async def test_one_failure_does_not_hold_up_the_others(store):
+    class OnlyTheSecond(Recorder):
+        async def deliver(self, reminder, words):
+            if reminder.text == "first":
+                raise DeliveryError("no")
+            return await super().deliver(reminder, words)
+
+    clock, out = Clock(), OnlyTheSecond()
+    store.add("first", SIX, now=NOW)
+    second = store.add("second", SIX + 1, now=NOW)
+    clock.now = SIX + 2
+    await Scheduler(store, out, clock=clock).fire_due()
+    assert [said[0] for said in out.said] == [second.id]
+
+
+async def test_cancelled_while_being_delivered_stays_cancelled(store, caplog):
+    class CancelsMeanwhile(Recorder):
+        async def deliver(self, reminder, words):
+            store.finish(reminder.id, "cancelled", now=SIX)
+            return await super().deliver(reminder, words)
+
+    clock, out = Clock(SIX), CancelsMeanwhile()
+    made = store.add("ring Mum", SIX, now=NOW)
+    with caplog.at_level(logging.INFO, logger="jarvis_orchestrator.reminders"):
+        await Scheduler(store, out, clock=clock).fire_due()
+    assert store.get(made.id).state == "cancelled"
+    assert not [r for r in caplog.records if r.getMessage().startswith("reminder {")]
+
+
+async def test_with_nothing_to_speak_through_the_log_is_the_delivery(store, caplog):
+    clock = Clock(SIX)
+    made = store.add("ring Mum", SIX, now=NOW, room="Kitchen")
+    with caplog.at_level(logging.INFO, logger="jarvis_orchestrator.reminders"):
+        await Scheduler(store, LogOnly(), clock=clock).fire_due()
+    (line,) = [r.getMessage() for r in caplog.records if r.getMessage().startswith("reminder {")]
+    assert json.loads(line.removeprefix("reminder ")) == {
+        "id": made.id,
+        "state": "delivered",
+        "how": "logged",
+        "room": "Kitchen",
+        "late_s": 0.0,
+        "text": "ring Mum",
+    }
+
+
+async def test_what_was_spoken_is_not_repeated_in_the_log(store, caplog):
+    clock = Clock(SIX)
+    store.add("ring the clinic about the results", SIX, now=NOW)
+    with caplog.at_level(logging.DEBUG):
+        await Scheduler(store, Recorder("announced"), clock=clock).fire_due()
+    assert "clinic" not in caplog.text
+
+
+async def test_the_running_scheduler_fires_and_wakes_for_a_new_reminder(store):
+    import time
+
+    out = Recorder()
+    scheduler = Scheduler(store, out)
+    scheduler.start()
+    try:
+        # Asleep with nothing waiting; a new reminder must wake it.
+        await asyncio.sleep(0.05)
+        made = store.add("ring Mum", time.time() + 0.2, now=time.time())
+        scheduler.wake()
+        for _ in range(100):
+            if out.said:
+                break
+            await asyncio.sleep(0.05)
+        assert out.said == [(made.id, "Reminder: ring Mum.")]
+    finally:
+        await scheduler.stop()
+
+
+async def test_the_scheduler_survives_a_deliverer_that_breaks(store, caplog):
+    import time
+
+    class Breaks(Recorder):
+        calls = 0
+
+        async def deliver(self, reminder, words):
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError("not a delivery error")
+            return await super().deliver(reminder, words)
+
+    out = Breaks()
+    store.add("ring Mum", time.time() + 0.05, now=time.time())
+    scheduler = Scheduler(store, out, retry_seconds=0.1)
+    scheduler.start()
+    try:
+        for _ in range(100):
+            if out.said:
+                break
+            await asyncio.sleep(0.05)
+        assert len(out.said) == 1
+    finally:
+        await scheduler.stop()
+    assert "the reminder scheduler failed" in caplog.text

@@ -70,3 +70,28 @@ def test_bad_values_are_refused(bad):
 
 def test_reasoning_effort_may_be_empty_to_send_nothing():
     assert settings(llm_reasoning_effort="").llm_reasoning_effort == ""
+
+
+def test_reminders_work_with_no_configuration():
+    s = settings()
+    assert s.reminders_file == "reminders.db"
+    assert s.reminder_late_seconds == 3600
+    assert s.ha_url == ""
+
+
+def test_home_assistant_needs_its_token_file():
+    with pytest.raises(ValidationError, match="HA_TOKEN_FILE"):
+        settings(ha_url="http://localhost:8123")
+    s = settings(ha_url=" http://localhost:8123/ ", ha_token_file="ha-token")
+    assert s.ha_url == "http://localhost:8123"
+
+
+@pytest.mark.parametrize("bad", ["localhost:8123", "http://", "http://ha:8123/?x=1"])
+def test_a_home_assistant_address_that_cannot_be_used_is_refused(bad):
+    with pytest.raises(ValidationError):
+        settings(ha_url=bad, ha_token_file="ha-token")
+
+
+def test_the_reminders_file_must_be_named():
+    with pytest.raises(ValidationError):
+        settings(reminders_file="  ")

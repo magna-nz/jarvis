@@ -45,7 +45,7 @@
 <h2>Introduction <a class="anchor" href="#introduction" aria-label="Link to this section">#</a></h2>
 <p class="lede">Talk to a puck in any room; a local LLM on your own PC answers, and can act.</p>
 
-<div class="note"><p><strong>Early build.</strong> The platform is running: Home Assistant, Whisper, Piper and a local LLM, set up by one command, answer a typed question. The orchestrator is built: it answers questions through the LLM and calls tools, and Home Assistant's own tools are connected to it, so a typed request switches a light. The Jarvis agent carries questions typed into Home Assistant to it. The room hardware, reminders and music are designed but not built; see the <a href="#roadmap">roadmap</a>. The <a href="https://github.com/magna-nz/jarvis/blob/main/SPEC.md">spec</a> has the detail.</p></div>
+<div class="note"><p><strong>Early build.</strong> The platform is running: Home Assistant, Whisper, Piper and a local LLM, set up by one command, answer a typed question. The orchestrator is built: it answers questions through the LLM and calls tools, and Home Assistant's own tools are connected to it, so a typed request switches a light. The Jarvis agent carries questions typed into Home Assistant to it. Reminders are kept on disk and fire on time, though nothing yet makes one from a spoken sentence. The room hardware and music are designed but not built; see the <a href="#roadmap">roadmap</a>. The <a href="https://github.com/magna-nz/jarvis/blob/main/SPEC.md">spec</a> has the detail.</p></div>
 
 <p>Jarvis is a voice assistant that runs entirely on your home network. A small microphone puck sits in each room. When it hears the wake word it streams what you say to an always-on PC, which transcribes it, hands the text to a local LLM that can call tools, and speaks the reply back in the room you asked from.</p>
 
@@ -372,6 +372,9 @@ sequenceDiagram
 
 <h3>Reminders</h3>
 <p>A reminder carries words ("ring Mum") and has to survive restarts, so the orchestrator owns it. When it comes due, the orchestrator asks Home Assistant to announce the text on a particular puck. That announce action is the only way the server starts speaking by itself, and anything else that needs to interrupt you later will use the same path.</p>
+<p><strong>Built so far:</strong> the store, the scheduler and the delivery. A reminder is written to a small database file before it is confirmed, so one made before a restart still fires after it. It is spoken on the puck it was asked from; with no puck, or if speaking fails, it appears as a notification in Home Assistant, and if Home Assistant is down it is tried again every thirty seconds. <strong>Not built yet:</strong> the tool that turns "remind me at six" into a reminder. Until then one can only be made by calling the orchestrator directly. Speaking has been tested against a stand-in for Home Assistant, not yet heard on a puck.</p>
+<h3>Late and missed reminders</h3>
+<p>If the computer was off when a reminder fell due, what happens depends on how late it is. Up to an hour late it is still delivered, and says so: "A reminder that was due at 6 PM: ring Mum." Later than that it is recorded as missed and never spoken, because the moment has gone. Missed reminders stay on a list that can be asked for.</p>
 </div>
 <div class="rail"></div>
 </div>
@@ -396,9 +399,10 @@ sequenceDiagram
     rect rgba(192, 57, 43, 0.10)
     Note over U,O: A reminder is pushed by the orchestrator
     Note over O: 6:00 pm, reminder due
-    O->>HA: announce "Time to ring Mum" in the lounge
+    O->>HA: announce "Reminder: ring Mum" on the lounge puck
     HA->>P: synthesised audio
-    P-->>U: "Time to ring Mum"
+    P-->>U: "Reminder: ring Mum"
+    Note over O,HA: no puck, or it fails: a notification instead
     end
 </pre></div>
 <figcaption>Timers stay local to Home Assistant and the puck. Reminders start in the orchestrator and are pushed to a room.</figcaption></figure>
@@ -512,8 +516,8 @@ OLLAMA_HOST_IP=192.168.1.20</code></pre></div>
 <p class="lede">Built in slices. Each one ends with something that works and can be lived with.</p>
 
 <div class="table-wrap"><table><thead><tr><th>Slice</th><th>What gets built</th><th>Done when</th></tr></thead><tbody>
-<tr><td><strong>1. Typed end to end</strong><br><em>In progress</em></td><td>The platform, the orchestrator, tool calling, the Jarvis agent for Home Assistant, timings and logs.</td><td>A typed question is answered through the orchestrator, and a typed request switches a demo light.</td></tr>
-<tr><td><strong>2. Reminders and model choice</strong><br><em>Planned</em></td><td>The scheduler and its storage; tests that pick the LLM.</td><td>A reminder survives a restart and fires, and one model is chosen with its accuracy and speed written down.</td></tr>
+<tr><td><strong>1. Typed end to end</strong><br><em>Done</em></td><td>The platform, the orchestrator, tool calling, the Jarvis agent for Home Assistant, timings and logs.</td><td>A typed question is answered through the orchestrator, and a typed request switches a demo light.</td></tr>
+<tr><td><strong>2. Reminders and model choice</strong><br><em>In progress</em></td><td>The scheduler and its storage; tests that pick the LLM.</td><td>A reminder survives a restart and fires, and one model is chosen with its accuracy and speed written down.</td></tr>
 <tr><td><strong>3. First room</strong><br><em>Waiting for the puck</em></td><td>One puck; spoken questions, a real device, spoken reminders, timers.</td><td>A spoken question from across the room is answered inside the latency target.</td></tr>
 <tr><td><strong>4. Music</strong><br><em>Waiting for the puck and a speaker</em></td><td>Music Assistant, Spotify, the <code>music</code> tool, a powered speaker.</td><td>"Play some jazz" plays in the room and "stop" is heard over it.</td></tr>
 <tr><td><strong>5. Whole house</strong><br><em>Later</em></td><td>More pucks; follow-up without the wake word.</td><td>Each request acts in its own room.</td></tr>

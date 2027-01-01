@@ -1,0 +1,390 @@
+"""Reminders: kept on disk, and spoken when they fall due (SPEC.md, 6.3).
+
+A reminder is a few words and the moment to say them. It is written to a
+SQLite file before the request that made it is answered, so one made before
+a restart still fires after it. The scheduler sleeps until the next one is
+due, hands it to whatever delivers it, and records what happened.
+
+A reminder is an instant, kept in UTC. The local time is only worked out to
+be said aloud.
+"""
+
+import asyncio
+import contextlib
+import json
+import logging
+import sqlite3
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Literal, Protocol
+
+log = logging.getLogger(__name__)
+
+State = Literal["pending", "delivered", "missed", "cancelled"]
+STATES: tuple[State, ...] = ("pending", "delivered", "missed", "cancelled")
+
+# What is written to the file, so a later version knows what it is reading.
+_SCHEMA_VERSION = 1
+# A reminder this much late or more is said with the time it was due.
+LATE_WORDING_SECONDS = 60.0
+# The scheduler never sleeps longer than this. A computer that was asleep, or
+# whose clock was set, is noticed within this long.
+_LONGEST_SLEEP_SECONDS = 30.0
+# Reminders that are over with are kept this long, to be listed, then removed.
+_KEEP_FINISHED_SECONDS = 30 * 24 * 3600.0
+MAX_TEXT_LENGTH = 200
+# Further ahead than this is more likely a mistake than a plan.
+MAX_AHEAD_SECONDS = 366 * 24 * 3600.0
+
+
+class ReminderError(Exception):
+    """A reminder that cannot be made; the message can be said aloud."""
+
+
+class ReminderStoreError(Exception):
+    """The file of reminders cannot be used."""
+
+
+class DeliveryError(Exception):
+    """A reminder could not be delivered now; it is tried again."""
+
+
+@dataclass(frozen=True)
+class Reminder:
+    id: int
+    text: str
+    # Seconds since the epoch.
+    due: float
+    room: str | None
+    satellite_id: str | None
+    state: State
+    created: float
+    # When it was delivered, cancelled or given up on.
+    finished: float | None = None
+    # How it was delivered: "announced", "notified" or "logged".
+    how: str | None = None
+
+
+class Deliverer(Protocol):
+    async def deliver(self, reminder: Reminder, words: str) -> str:
+        """Says or shows the words, and returns how: "announced", "notified"
+        or "logged". Raises DeliveryError when it could not."""
+        ...
+
+
+class LogOnly:
+    """Delivery when there is nothing to speak through: the log is it."""
+
+    async def deliver(self, reminder: Reminder, words: str) -> str:
+        return "logged"
+
+
+def spoken(reminder: Reminder, now: float) -> str:
+    """What is said when a reminder fires."""
+    text = reminder.text.rstrip(".!? ")
+    if now - reminder.due < LATE_WORDING_SECONDS:
+        return f"Reminder: {text}."
+    return f"A reminder that was due at {clock_time(reminder.due, now)}: {text}."
+
+
+def clock_time(moment: float, now: float) -> str:
+    """A time for the ear, in local time: "6 PM", "6:05 PM", and the day too
+    when it is not today."""
+    then = datetime.fromtimestamp(moment).astimezone()
+    today = datetime.fromtimestamp(now).astimezone()
+    hour = then.hour % 12 or 12
+    half = "AM" if then.hour < 12 else "PM"
+    said = f"{hour} {half}" if then.minute == 0 else f"{hour}:{then.minute:02d} {half}"
+    days = (then.date() - today.date()).days
+    if days == 0:
+        return said
+    if days == -1:
+        return f"{said} yesterday"
+    if days == 1:
+        return f"{said} tomorrow"
+    return f"{said} on {then.strftime('%A')} {then.day} {then.strftime('%B')}"
+
+
+class ReminderStore:
+    """The reminders, in one SQLite file.
+
+    Every call is short and made under one lock, so it can be used from the
+    event loop's worker threads without two of them meeting.
+    """
+
+    def __init__(self, path: str | Path, *, max_pending: int = 200) -> None:
+        self._max_pending = max_pending
+        self._lock = threading.Lock()
+        try:
+            self._db = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
+        except sqlite3.Error:
+            raise ReminderStoreError(_cannot_use(path, "cannot be opened")) from None
+        try:
+            self._db.row_factory = sqlite3.Row
+            version = self._db.execute("PRAGMA user_version").fetchone()[0]
+            if version > _SCHEMA_VERSION:
+                raise ReminderStoreError(
+                    _cannot_use(path, "was written by a newer version of the orchestrator")
+                )
+            self._db.execute(
+                """CREATE TABLE IF NOT EXISTS reminders (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    text TEXT NOT NULL,
+                    due REAL NOT NULL,
+                    room TEXT,
+                    satellite_id TEXT,
+                    state TEXT NOT NULL,
+                    created REAL NOT NULL,
+                    finished REAL,
+                    how TEXT
+                )"""
+            )
+            self._db.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+        except sqlite3.Error:
+            self._db.close()
+            raise ReminderStoreError(_cannot_use(path, "is not a file of reminders")) from None
+        except ReminderStoreError:
+            self._db.close()
+            raise
+
+    def close(self) -> None:
+        with self._lock:
+            self._db.close()
+
+    def add(
+        self,
+        text: str,
+        due: float,
+        *,
+        now: float,
+        room: str | None = None,
+        satellite_id: str | None = None,
+    ) -> Reminder:
+        text = " ".join(text.split())
+        if not text:
+            raise ReminderError("A reminder needs something to say.")
+        if len(text) > MAX_TEXT_LENGTH:
+            raise ReminderError(f"A reminder can be at most {MAX_TEXT_LENGTH} characters long.")
+        if due <= now:
+            raise ReminderError("That time has already passed.")
+        if due - now > MAX_AHEAD_SECONDS:
+            raise ReminderError("A reminder can be at most a year ahead.")
+        with self._lock, self._writing():
+            (pending,) = self._db.execute(
+                "SELECT COUNT(*) FROM reminders WHERE state = 'pending'"
+            ).fetchone()
+            if pending >= self._max_pending:
+                raise ReminderError(
+                    f"There are already {pending} reminders waiting; cancel one first."
+                )
+            cursor = self._db.execute(
+                "INSERT INTO reminders (text, due, room, satellite_id, state, created)"
+                " VALUES (?, ?, ?, ?, 'pending', ?)",
+                (text, due, room, satellite_id, now),
+            )
+            return self._get(cursor.lastrowid)
+
+    def get(self, reminder_id: int) -> Reminder | None:
+        with self._lock:
+            return self._get(reminder_id)
+
+    def listed(self, state: State | None = "pending") -> list[Reminder]:
+        """Reminders in one state, or all of them: the soonest first."""
+        with self._lock:
+            if state is None:
+                rows = self._db.execute("SELECT * FROM reminders ORDER BY due, id")
+            else:
+                rows = self._db.execute(
+                    "SELECT * FROM reminders WHERE state = ? ORDER BY due, id", (state,)
+                )
+            return [_reminder(row) for row in rows.fetchall()]
+
+    def due(self, now: float) -> list[Reminder]:
+        """The pending reminders whose time has come, the oldest first."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT * FROM reminders WHERE state = 'pending' AND due <= ? ORDER BY due, id",
+                (now,),
+            )
+            return [_reminder(row) for row in rows.fetchall()]
+
+    def next_due(self) -> float | None:
+        with self._lock:
+            (due,) = self._db.execute(
+                "SELECT MIN(due) FROM reminders WHERE state = 'pending'"
+            ).fetchone()
+            return due
+
+    def finish(
+        self, reminder_id: int, state: State, *, now: float, how: str | None = None
+    ) -> Reminder | None:
+        """Moves a pending reminder to its final state. Returns it, or None
+        when it was no longer pending: the first to finish it wins."""
+        with self._lock, self._writing():
+            changed = self._db.execute(
+                "UPDATE reminders SET state = ?, finished = ?, how = ?"
+                " WHERE id = ? AND state = 'pending'",
+                (state, now, how, reminder_id),
+            ).rowcount
+            return self._get(reminder_id) if changed else None
+
+    def forget_old(self, now: float) -> int:
+        """Removes reminders that were over with long ago."""
+        with self._lock, self._writing():
+            return self._db.execute(
+                "DELETE FROM reminders WHERE state != 'pending' AND finished < ?",
+                (now - _KEEP_FINISHED_SECONDS,),
+            ).rowcount
+
+    def _get(self, reminder_id: int | None) -> Reminder | None:
+        row = self._db.execute("SELECT * FROM reminders WHERE id = ?", (reminder_id,)).fetchone()
+        return _reminder(row) if row is not None else None
+
+    @contextlib.contextmanager
+    def _writing(self):
+        # One transaction, written to disk before the caller is answered.
+        self._db.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+        except BaseException:
+            self._db.execute("ROLLBACK")
+            raise
+        else:
+            self._db.execute("COMMIT")
+
+
+def _reminder(row: sqlite3.Row) -> Reminder:
+    return Reminder(
+        id=row["id"],
+        text=row["text"],
+        due=row["due"],
+        room=row["room"],
+        satellite_id=row["satellite_id"],
+        state=row["state"],
+        created=row["created"],
+        finished=row["finished"],
+        how=row["how"],
+    )
+
+
+def _cannot_use(path: str | Path, why: str) -> str:
+    return f"REMINDERS_FILE: {Path(path).name!r} {why}"
+
+
+class Scheduler:
+    """Fires reminders as they fall due.
+
+    A reminder found more than `late_seconds` after its time (the computer
+    was off, or nothing could deliver it for that long) is recorded as missed
+    and not spoken: the moment has gone. One found sooner is delivered, and
+    says when it was due if it is more than a minute late. A delivery that
+    fails is tried again every `retry_seconds` until that limit.
+    """
+
+    def __init__(
+        self,
+        store: ReminderStore,
+        deliverer: Deliverer,
+        *,
+        late_seconds: float = 3600.0,
+        retry_seconds: float = 30.0,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        self._store = store
+        self._deliverer = deliverer
+        self._late_seconds = late_seconds
+        self._retry_seconds = retry_seconds
+        self._clock = clock
+        self._changed = asyncio.Event()
+        self._task: asyncio.Task[None] | None = None
+
+    def start(self) -> None:
+        if self._task is None:
+            self._task = asyncio.create_task(self._run(), name="reminders")
+
+    async def stop(self) -> None:
+        task, self._task = self._task, None
+        if task is not None:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+    def wake(self) -> None:
+        """Call after a reminder is added or cancelled: the next one due may
+        have changed."""
+        self._changed.set()
+
+    async def _run(self) -> None:
+        with contextlib.suppress(sqlite3.Error):
+            removed = await asyncio.to_thread(self._store.forget_old, self._clock())
+            if removed:
+                log.info("forgot %d old reminders", removed)
+        while True:
+            self._changed.clear()
+            try:
+                wait = await self.fire_due()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                # Never let one bad pass end reminders for good.
+                log.exception("the reminder scheduler failed; trying again")
+                wait = self._retry_seconds
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self._changed.wait(), _sleep_for(wait))
+
+    async def fire_due(self) -> float | None:
+        """Delivers what is due now. Returns the seconds until there is more
+        to do, or None when nothing is waiting."""
+        failed = False
+        for reminder in await asyncio.to_thread(self._store.due, self._clock()):
+            now = self._clock()
+            late = max(0.0, now - reminder.due)
+            if late > self._late_seconds:
+                await self._finish(reminder, "missed", late=late)
+                continue
+            try:
+                how = await self._deliverer.deliver(reminder, spoken(reminder, now))
+            except DeliveryError as error:
+                failed = True
+                log.warning("reminder %d not delivered yet: %s", reminder.id, error)
+                continue
+            await self._finish(reminder, "delivered", late=late, how=how)
+        next_due = await asyncio.to_thread(self._store.next_due)
+        if next_due is None:
+            return None
+        wait = max(0.0, next_due - self._clock())
+        # A reminder still due is one that failed: wait before the next try.
+        return max(wait, self._retry_seconds) if failed else wait
+
+    async def _finish(
+        self, reminder: Reminder, state: State, *, late: float, how: str | None = None
+    ) -> None:
+        done = await asyncio.to_thread(
+            self._store.finish, reminder.id, state, now=self._clock(), how=how
+        )
+        if done is None:
+            # Cancelled while it was being delivered.
+            return
+        record = {
+            "id": reminder.id,
+            "state": state,
+            "how": how,
+            "room": reminder.room,
+            "late_s": round(late, 1),
+        }
+        if how == "logged" or state == "missed":
+            # Nothing else will show what it was.
+            record["text"] = reminder.text
+        log.info("reminder %s", json.dumps(record, ensure_ascii=False))
+
+
+def _sleep_for(wait: float | None) -> float:
+    return _LONGEST_SLEEP_SECONDS if wait is None else min(max(wait, 0.0), _LONGEST_SLEEP_SECONDS)
+
+
+def utc(moment: float) -> datetime:
+    return datetime.fromtimestamp(moment, UTC)
