@@ -158,6 +158,10 @@ async def test_cancelling_what_is_not_clear_changes_nothing(tools, service):
         # Shares a word with one of them, and means neither.
         "ring Dad",
         "call Mum",
+        "all but Mum",
+        "the",
+        "rin",
+        "Mu",
         # Begins like a word of one of them, and is another word.
         "ringtone",
         "Mummy",
@@ -185,7 +189,7 @@ async def test_a_number_in_the_words_is_part_of_what_is_meant(tools, service):
     ("kept", "about"),
     [
         ("feed the cat", "feeding the cat"),
-        ("put the bins out", "the bin"),
+        ("put the bins out", "the bins"),
         ("bake bread", "baking"),
     ],
 )
@@ -325,3 +329,28 @@ def test_a_request_makes_a_reminder_for_its_room_and_puck(tmp_path, llm_server):
     finally:
         server.should_exit = True
         thread.join(timeout=10)
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "same"),
+    [
+        ("feed", "feeding", True),
+        ("ring", "rings", True),
+        ("bake", "baking", True),
+        ("card", "cards", True),
+        ("car", "card", False),
+        ("car", "caring", False),
+        ("fee", "feed", False),
+        ("bee", "bed", False),
+        ("ben", "bend", False),
+        ("new", "news", False),
+        ("tim", "times", False),
+        ("fin", "find", False),
+        ("milk", "milkshake", False),
+    ],
+)
+def test_which_words_count_as_the_same(a, b, same):
+    from jarvis_orchestrator.reminder_tools import _same_word
+
+    assert _same_word(a, b) is same
+    assert _same_word(b, a) is same

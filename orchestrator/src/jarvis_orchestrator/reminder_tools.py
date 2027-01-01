@@ -153,7 +153,8 @@ def build_server(
         if _means_all(about):
             chosen = reminders
         else:
-            wanted = _words(about)
+            # Words like "the" and "reminder" say nothing about which one.
+            wanted = set(re.findall(r"[^\W_]+", about.lower())) - _FILLER
             chosen = [r for r in reminders if wanted and _all_in(wanted, _words(r.get("text", "")))]
             if len(chosen) != 1:
                 # Unclear which: nothing is cancelled.
@@ -199,14 +200,15 @@ def _all_in(wanted: set[str], words: set[str]) -> bool:
     return all(any(_same_word(want, word) for word in words) for want in wanted)
 
 
-_ENDINGS = ("s", "es", "ed", "d", "ing")
+_ENDINGS = ("s", "es", "ed", "ing")
 
 
 def _same_word(a: str, b: str) -> bool:
-    short, long = sorted((a, b), key=len)
     if a == b:
         return True
-    if len(short) < 3:
+    short, long = sorted((a, b), key=len)
+    # Short words are matched exactly: "car" is not "card" or "caring".
+    if len(short) < 4:
         return False
     # "feed" and "feeding"; "ring" and "rings"; "bake" and "baking".
     return any(long in (short + end, short.removesuffix("e") + end) for end in _ENDINGS)
