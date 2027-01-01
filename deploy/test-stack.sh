@@ -29,10 +29,11 @@ HA_PORT=${TEST_HA_PORT:-18123}
 WHISPER_PORT=${TEST_WHISPER_PORT:-11300}
 PIPER_PORT=${TEST_PIPER_PORT:-11200}
 ORCHESTRATOR_PORT=${TEST_ORCHESTRATOR_PORT:-18700}
-[ "$ORCHESTRATOR_PORT" != 8700 ] || {
-  echo "TEST_ORCHESTRATOR_PORT must not be 8700: that is where a real orchestrator listens." >&2
-  exit 1
-}
+case $ORCHESTRATOR_PORT in
+  ''|*[!0-9]*|0*|8700)
+    echo "TEST_ORCHESTRATOR_PORT must be a port number, and not 8700: that is where a real orchestrator listens." >&2
+    exit 1 ;;
+esac
 # These would otherwise win over the test's own .env, or change what setup.sh
 # does, and could point the test at an orchestrator that is really in use.
 unset ORCHESTRATOR_HOST_IP ORCHESTRATOR_URL USE_ORCHESTRATOR TEST_ROOM

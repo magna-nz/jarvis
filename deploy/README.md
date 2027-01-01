@@ -140,8 +140,9 @@ their paces: a fresh setup, running again, running after a restart, a wrong
 password, a changed model, export, and import with and without `--force`. It
 then starts a real orchestrator on its own port and checks the Jarvis agent
 end to end: a typed question reaches the orchestrator, a question from a
-device arrives with its room, a simple command never reaches it, and a
-stopped orchestrator gives a spoken apology. The real stack is not touched,
+device arrives with its room, a simple command never reaches it, and with
+the orchestrator stopped the pipeline goes back to Ollama and returns when
+it is started again. The real stack is not touched,
 and the test stack and the orchestrator are removed at the end. It needs `uv`
 as well as Docker and Ollama.
 

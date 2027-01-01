@@ -72,6 +72,15 @@ def clean_url(given: str) -> str:
     # the kept form, and the kept form is what gets read back later.
     if any(mark in text or mark in kept for mark in "?#@"):
         raise ValueError("an address with a user name, query or fragment")
+    # The kept form must read back as itself, since it is read back every
+    # time the agent starts. An address with a stray space or an odd host
+    # does not, and is not an address anyone meant.
+    try:
+        again = str(URL(kept)).rstrip("/")
+    except (ValueError, TypeError) as error:
+        raise ValueError("not an address") from error
+    if again != kept or kept != kept.strip():
+        raise ValueError("not a plain address")
     return kept
 
 
@@ -153,13 +162,15 @@ class JarvisClient:
         if not is_text(text):
             raise OrchestratorError("invalid_request", "what was said is not text")
         body: dict[str, Any] = {"text": text}
-        for name, value in (
-            ("session_id", session_id),
-            ("room", room),
-            ("satellite_id", satellite_id),
-            ("language", language),
+        # Each with the most the orchestrator takes. One it would refuse is
+        # left out, so that an odd room name does not cost the whole answer.
+        for name, value, most in (
+            ("session_id", session_id, MAX_SESSION_ID_CHARS),
+            ("room", room, 100),
+            ("satellite_id", satellite_id, 200),
+            ("language", language, 20),
         ):
-            if value and is_text(value):
+            if value and is_text(value) and len(value) <= most:
                 body[name] = value
         status, answer = await self._request("POST", "/v1/converse", body, REQUEST_TIMEOUT_SECONDS)
         if status != 200:

@@ -61,8 +61,8 @@ One `POST /v1/converse` per thing said ([SPEC.md](../SPEC.md), 5.1):
 | Field | Where it comes from |
 |---|---|
 | `text` | What was said or typed |
-| `session_id` | Home Assistant's id for the conversation, so follow-ups reach the same conversation in the orchestrator. An id the orchestrator would not keep (blank, or over 128 characters) is replaced by a fixed name made from it |
-| `room` | The name of the area the puck is in: its satellite entity's area, or else its device's. Left out when there is none, as for text typed into Assist in a browser |
+| `session_id` | Home Assistant's id for the conversation, so follow-ups reach the same conversation in the orchestrator. An id the orchestrator would not keep (blank, over 128 characters, or not proper text) is replaced by a fixed name made from it, and so is one that already looks like such a name |
+| `room` | The name of the area the puck is in: its satellite entity's area, or else its device's. Left out when there is none, as for text typed into Assist in a browser, and when the name is over 100 characters |
 | `satellite_id` | The puck's entity id. Left out when there is none |
 | `language` | The pipeline's language |
 

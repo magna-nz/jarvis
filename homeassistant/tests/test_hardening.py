@@ -159,3 +159,70 @@ async def test_an_address_that_only_looks_right_until_it_is_kept_is_refused(hass
     )
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": "invalid_url"}
+
+
+# --- what the verifier found
+
+
+@pytest.mark.parametrize(
+    "given",
+    ["http://example.com /", "http://1.2.3.4\xa0/", "http://[:]/", "http://E.-", " http://a.b "],
+)
+def test_an_address_is_kept_only_in_a_form_that_reads_back_as_itself(given):
+    from custom_components.jarvis.client import clean_url
+
+    try:
+        kept = clean_url(given)
+    except ValueError:
+        return
+    assert clean_url(kept) == kept
+
+
+@pytest.mark.parametrize(
+    ("status", "health"),
+    [
+        (200, {"status": "starting", "service": "jarvis-orchestrator"}),
+        (503, {"status": "ok", "service": "jarvis-orchestrator"}),
+    ],
+)
+async def test_the_orchestrator_must_also_say_it_is_up(hass, orchestrator, status, health):
+    orchestrator.health_status, orchestrator.health = status, health
+    flow = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    result = await hass.config_entries.flow.async_configure(
+        flow["flow_id"], {CONF_URL: orchestrator.url}
+    )
+    assert result["errors"] == {"base": "not_jarvis"}
+
+
+async def test_the_client_itself_refuses_words_that_are_not_text(hass, jarvis, orchestrator):
+    from custom_components.jarvis.client import OrchestratorError
+
+    with pytest.raises(OrchestratorError) as caught:
+        await jarvis.runtime_data.converse(
+            "caf\udce9", session_id="s", room=None, satellite_id=None, language=None
+        )
+    assert caught.value.reason == "invalid_request" and orchestrator.requests == []
+
+
+async def test_a_room_the_orchestrator_would_refuse_is_left_out(hass, jarvis, orchestrator):
+    answer = await jarvis.runtime_data.converse(
+        "hello", session_id="s", room="r" * 101, satellite_id="caf\udce9", language="en"
+    )
+    assert answer.reply == "Answer 1 to: hello"
+    assert orchestrator.requests == [{"text": "hello", "session_id": "s", "language": "en"}]
+
+
+@pytest.mark.parametrize("flag", ["true", 1, "yes", None])
+async def test_only_a_plain_yes_keeps_the_microphone_open(hass, jarvis, orchestrator, flag):
+    orchestrator.answer = {"reply": "Which lamp?", "session_id": "s", "continue_listening": flag}
+    result = await say(hass, "turn on the lamp")
+    assert speech(result) == "Which lamp?" and result.continue_conversation is False
+
+
+async def test_a_redirect_is_not_followed(hass, jarvis, orchestrator):
+    orchestrator.status = 307
+    orchestrator.raw = b""
+    orchestrator.headers = {"Location": orchestrator.url + "/elsewhere"}
+    result = await say(hass, "hello")
+    assert result.response.response_type.value == "error"
+    assert len(orchestrator.requests) == 1

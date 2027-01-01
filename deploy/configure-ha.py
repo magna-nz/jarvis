@@ -504,8 +504,11 @@ async def ensure_jarvis(ha):
             "POST",
             "/api/config/config_entries/flow",
             json={"handler": "jarvis", "entry_id": entry["entry_id"]},
+            missing_ok=True,
         )
-        reply = await jarvis_flow(ha, flow, url)
+        # No form at all: the entry is there but Home Assistant no longer
+        # has the agent's code, as when the mount in compose.yaml is gone.
+        reply = await jarvis_flow(ha, flow, url) if flow else {"reason": "the agent is not loaded"}
         if reply.get("type") == "abort" and reply.get("reason") == "reconfigure_successful":
             log("the orchestrator answers there")
         else:
