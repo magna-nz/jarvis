@@ -25,47 +25,54 @@ log = logging.getLogger(__name__)
 
 # The tool Home Assistant's server offers, under whatever the server is called here.
 LIVE_CONTEXT = "GetLiveContext"
-# As many as are kept; a home with more has the rest left out.
+# A list longer than this, or an answer longer than that, is not used at
+# all: half a list could make one device look like the only one of its name.
 MAX_DEVICES = 2000
-# Read no further than this into an answer, however long it is.
-_MAX_CHARS = 200_000
+_MAX_CHARS = 400_000
+_MAX_NAME = 100
 
 
 @dataclass(frozen=True)
 class Device:
-    name: str
-    area: str
+    """One device: every name it answers to, every name of its area, its kind."""
+
+    names: tuple[str, ...]
+    areas: tuple[str, ...]
     domain: str
 
 
-def parse_live_context(text: str) -> list[Device]:
-    """The devices in what Home Assistant's live-context tool answers.
+def _folded(text: str) -> str:
+    return " ".join(text.casefold().split())
+
+
+def parse_live_context(text: str) -> list[Device] | None:
+    """The devices in what Home Assistant's live-context tool answers, or
+    None when the answer cannot be relied on as the whole list.
 
     The answer is JSON holding a block of text, one device after another:
 
-        - names: Kitchen Lights
+        - names: Lamp, Reading Lamp
           domain: light
           state: 'on'
-          areas: Kitchen
+          areas: Living Room, Lounge
 
-    Anything that is not such a block gives no devices, never an error.
+    Two devices may have the same name; both are kept.
     """
-    text = text[:_MAX_CHARS]
+    if len(text) > _MAX_CHARS:
+        return None
     try:
         loaded = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         loaded = None
     if isinstance(loaded, dict) and isinstance(loaded.get("result"), str):
         text = loaded["result"]
     devices: list[Device] = []
-    seen: set[str] = set()
-    current: dict[str, str] | None = None
+    current: dict[str, tuple[str, ...]] | None = None
 
-    def keep(found: dict[str, str] | None) -> None:
-        name = (found or {}).get("names", "")
-        if name and name.casefold() not in seen:
-            seen.add(name.casefold())
-            devices.append(Device(name, found.get("areas", ""), found.get("domain", "")))
+    def keep(found: dict[str, tuple[str, ...]] | None) -> None:
+        if found and found.get("names"):
+            domain = (found.get("domain") or ("",))[0]
+            devices.append(Device(found["names"], found.get("areas", ()), domain))
 
     for line in text.splitlines():
         if line.startswith("- "):
@@ -75,11 +82,28 @@ def parse_live_context(text: str) -> list[Device]:
             # Before the first device, or a line under one of its attributes.
             continue
         key, colon, value = line.strip().partition(":")
-        if colon and key in ("names", "areas", "domain"):
-            # The first of several names or areas; they are separated by commas.
-            current.setdefault(key, _unquoted(value).split(",")[0].strip())
+        if colon and key in ("names", "areas", "domain") and key not in current:
+            parts = (part.strip() for part in _unquoted(value).split(","))
+            current[key] = tuple(part for part in parts if _usable(part))
     keep(current)
-    return devices[:MAX_DEVICES]
+    return devices if len(devices) <= MAX_DEVICES else None
+
+
+def _usable(text: str) -> bool:
+    """Text that can be sent on to a tool server: not empty, not long, and
+    not half of a character."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return 0 < len(text) <= _MAX_NAME
+
+
+def _unquoted(value: str) -> str:
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+        value = value[1:-1].replace("''", "'")
+    return value
 
 
 def named_not_in(devices: Sequence[Device], arguments: dict[str, Any]) -> dict[str, Any]:
@@ -91,71 +115,74 @@ def named_not_in(devices: Sequence[Device], arguments: dict[str, Any]) -> dict[s
     that starts with it. The call then names that device. Anything else is
     returned as it came.
     """
-    area, name = arguments.get("area"), arguments.get("name")
-    if not devices or not isinstance(area, str) or not area.strip() or name:
+    area = arguments.get("area")
+    if not devices or not isinstance(area, str) or arguments.get("name") not in (None, ""):
         return arguments
-    said = " ".join(area.casefold().split())
-    if any(said == device.area.casefold() for device in devices):
-        return arguments
+    said = _folded(area)
     given = arguments.get("domain")
-    domains = {given} if isinstance(given, str) else set(given or ())
+    domains = [given] if isinstance(given, str) else (given or [])
+    if not said or not isinstance(domains, list) or not all(isinstance(d, str) for d in domains):
+        return arguments
+    if any(said == _folded(known) for device in devices for known in device.areas):
+        return arguments
     found = [
-        device
+        (device, name)
         for device in devices
-        if (device.name.casefold() == said or device.name.casefold().startswith(said + " "))
+        for name in device.names
+        if (_folded(name) == said or _folded(name).startswith(said + " "))
         and (not domains or device.domain in domains)
     ]
+    # One device, by one of its names.
     if len(found) != 1:
         return arguments
     named = {key: value for key, value in arguments.items() if key != "area"}
-    named["name"] = found[0].name
+    named["name"] = found[0][1]
     return named
 
 
-def _unquoted(value: str) -> str:
-    value = value.strip()
-    if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
-        value = value[1:-1].replace("''", "'")
-    return value
-
-
 class Devices:
-    """The list, and the task that keeps it fresh."""
+    """The list for each tool server that has one, and the task that keeps
+    them fresh. A server's list is only ever used on calls to that server."""
 
     def __init__(self, toolbox: Any, *, refresh_seconds: float) -> None:
         self._toolbox = toolbox
         self._refresh_seconds = refresh_seconds
-        self._known: tuple[Device, ...] = ()
+        self._known: dict[str, tuple[Device, ...]] = {}
         self._task: asyncio.Task[None] | None = None
         self._failing = False
 
-    def known(self) -> tuple[Device, ...]:
-        return self._known
+    def known(self) -> dict[str, tuple[Device, ...]]:
+        return dict(self._known)
 
     async def refresh(self) -> bool:
-        """Reads the list once. False when there was nothing to read it from
-        or the read failed; the last list is kept either way."""
-        found = [
-            (server, tool)
+        """Reads every list once. False when there was nothing to read one
+        from or a read failed. A read that fails keeps that server's last
+        list; a server that no longer offers the tool loses its list."""
+        found = {
+            server.name: (server, tool)
             for server, tool in self._toolbox.snapshot().tools.values()
             # By the name the server gives it, which Home Assistant prefixes.
             if tool.remote_name.split("__")[-1] == LIVE_CONTEXT
-        ]
-        if not found:
-            return False
-        server, tool = found[0]
-        worked, text = await server.call(tool, {})
-        devices = parse_live_context(text) if worked else []
-        if not worked:
-            if not self._failing:
-                log.warning("the list of devices could not be read; the last one is kept")
-            self._failing = True
-            return False
-        self._failing = False
-        if len(devices) != len(self._known):
-            log.info("devices known by name: %d", len(devices))
-        self._known = tuple(devices)
-        return True
+        }
+        for gone in set(self._known) - set(found):
+            del self._known[gone]
+        failed = False
+        for name, (server, tool) in found.items():
+            worked, text = await server.call(tool, {})
+            devices = parse_live_context(text) if worked else None
+            if devices is None:
+                failed = True
+                if worked:
+                    # Too much to rely on: better no list than part of one.
+                    self._known.pop(name, None)
+                continue
+            if len(devices) != len(self._known.get(name, ())):
+                log.info("devices known by name on %s: %d", name, len(devices))
+            self._known[name] = tuple(devices)
+        if failed and not self._failing:
+            log.warning("a list of devices could not be read")
+        self._failing = failed
+        return bool(found) and not failed
 
     def start(self) -> None:
         if self._task is None and self._refresh_seconds > 0:

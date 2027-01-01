@@ -24,34 +24,55 @@ ANSWER = json.dumps(
 
 def test_the_devices_are_read_from_home_assistants_answer():
     assert parse_live_context(ANSWER) == [
-        Device("Kitchen Lights", "Kitchen", "light"),
-        # The first of several names and areas.
-        Device("Lamp", "Living Room", "light"),
-        Device("Dad's Fan", "", "fan"),
+        Device(("Kitchen Lights",), ("Kitchen",), "light"),
+        # Every name it answers to, and every name of its area.
+        Device(("Lamp", "Reading Lamp"), ("Living Room", "Upstairs"), "light"),
+        Device(("Dad's Fan",), (), "fan"),
+        # Another device of the same name is another device.
+        Device(("Kitchen Lights",), ("Hall",), "switch"),
     ]
 
 
 @pytest.mark.parametrize(
     "answer",
-    ["", "nothing here", "{}", "[1, 2]", '{"result": 5}', '{"result": "no devices"}', "- \n  :\n"],
-)
+    ["", "nothing here", "{}", "[1, 2]", '{"result": 5}', '{"result": "no devices"}',
+     "- \n  :\n", "[" * 5000, '{"result": "- names: ' + "x" * 500 + '"}',
+     '{"result": "- names: Desk \\ud800"}'],
+)  # fmt: skip
 def test_an_answer_that_is_not_a_list_of_devices_gives_none(answer):
     assert parse_live_context(answer) == []
 
 
+def test_a_list_too_long_to_be_whole_is_not_used():
+    one = "- names: Light {}\n  domain: light\n"
+    assert len(parse_live_context("".join(one.format(n) for n in range(2000)))) == 2000
+    assert parse_live_context("".join(one.format(n) for n in range(2001))) is None
+    assert parse_live_context("x" * 400_001) is None
+
+
 def test_the_text_alone_is_read_too():
     assert parse_live_context("- names: Desk Fan\n  domain: fan\n  areas: Bedroom") == [
-        Device("Desk Fan", "Bedroom", "fan")
+        Device(("Desk Fan",), ("Bedroom",), "fan")
     ]
 
 
+def device(name: str, area: str, domain: str = "light") -> Device:
+    return Device(tuple(name.split(", ")), tuple(area.split(", ")) if area else (), domain)
+
+
 HOUSE = [
-    Device("Ceiling Lights", "Living Room", "light"),
-    Device("Reading Lamp", "Living Room", "light"),
-    Device("Kitchen Lights", "Kitchen", "light"),
-    Device("Desk Fan", "Bedroom", "fan"),
-    Device("Desk Lamp", "Bedroom", "light"),
-    Device("Porch", "Outside", "light"),
+    device("Ceiling Lights", "Living Room"),
+    device("Reading Lamp, Lamp", "Living Room"),
+    device("Kitchen Lights", "Kitchen, Galley"),
+    device("Desk Fan", "Bedroom", "fan"),
+    device("Desk Lamp", "Bedroom"),
+    device("Porch", "Outside"),
+    # Two of the same name, and a device named after an area's other name.
+    device("Hall Lamp", "Study"),
+    device("Hall Lamp", "Attic"),
+    device("Galley Lamp", "Cellar"),
+    device("Front Room Spot", "Cellar"),
+    device("Bulb", "Front  Room"),
 ]
 
 
@@ -62,13 +83,18 @@ HOUSE = [
         ({"area": "Ceiling", "domain": ["light"]}, {"name": "Ceiling Lights", "domain": ["light"]}),
         ({"area": " ceiling ", "domain": "light"}, {"name": "Ceiling Lights", "domain": "light"}),
         ({"area": "Reading"}, {"name": "Reading Lamp"}),
-        ({"area": "porch", "floor": "x"}, {"name": "Porch", "floor": "x"}),
+        ({"area": "porch", "floor": "x", "name": ""}, {"name": "Porch", "floor": "x"}),
+        ({"area": "Ceiling", "name": None}, {"name": "Ceiling Lights"}),
         # Two devices start with it: the kind settles it, or nothing is changed.
         ({"area": "Desk", "domain": ["fan"]}, {"name": "Desk Fan", "domain": ["fan"]}),
         ({"area": "Desk"}, None),
-        # A real area is what was meant, whatever is also called that.
+        ({"area": "Hall"}, None),
+        # A real area is what was meant, whatever is also called that, and
+        # by any of its names, however it is spaced.
         ({"area": "Kitchen", "domain": ["light"]}, None),
         ({"area": "living room"}, None),
+        ({"area": "Galley"}, None),
+        ({"area": "Front Room"}, None),
         # Not the start of a whole word, not that kind, or nothing like it.
         ({"area": "Ceil"}, None),
         ({"area": "Lights"}, None),
@@ -76,7 +102,13 @@ HOUSE = [
         ({"area": "Garage", "domain": ["light"]}, None),
         # A name was given: the call already says which device.
         ({"area": "Ceiling", "name": "Lights"}, None),
+        ({"area": "Ceiling", "name": False}, None),
+        # Not arguments this can read: left for the tool to refuse.
+        ({"area": "Ceiling", "domain": 1}, None),
+        ({"area": "Ceiling", "domain": [{}]}, None),
+        ({"area": "Ceiling", "domain": {"a": 1}}, None),
         ({"area": ""}, None),
+        ({"area": "   "}, None),
         ({"area": 5}, None),
         ({"domain": ["light"]}, None),
         ({}, None),
@@ -94,7 +126,8 @@ def test_with_no_list_nothing_is_changed():
 
 
 class FakeServer:
-    def __init__(self):
+    def __init__(self, name="home-assistant"):
+        self.name = name
         self.answers = []
         self.calls = 0
 
@@ -125,12 +158,28 @@ class FakeToolbox:
 async def test_a_read_that_fails_keeps_the_last_list():
     server = FakeServer()
     devices = Devices(FakeToolbox(server), refresh_seconds=60)
-    assert devices.known() == ()
-    server.answers = [(True, ANSWER), (False, "the tool did not answer"), (True, "{}")]
-    assert await devices.refresh() and len(devices.known()) == 3
-    assert not await devices.refresh() and len(devices.known()) == 3
+    assert devices.known() == {}
+    too_long = "x" * 400_001
+    server.answers = [(True, ANSWER), (False, "no answer"), (True, "{}"), (True, ANSWER),
+                      (True, too_long)]  # fmt: skip
+    assert await devices.refresh() and len(devices.known()["home-assistant"]) == 4
+    assert not await devices.refresh() and len(devices.known()["home-assistant"]) == 4
     # An answer with nothing in it is believed: the devices may be gone.
-    assert await devices.refresh() and devices.known() == ()
+    assert await devices.refresh() and devices.known() == {"home-assistant": ()}
+    # One that cannot be the whole list is not used, and nor is the old one.
+    assert await devices.refresh()
+    assert not await devices.refresh() and devices.known() == {}
+
+
+async def test_a_server_that_stops_offering_the_tool_loses_its_list():
+    server = FakeServer()
+    toolbox = FakeToolbox(server)
+    devices = Devices(toolbox, refresh_seconds=60)
+    server.answers = [(True, ANSWER)]
+    assert await devices.refresh() and devices.known()
+    toolbox.names = ("set_lamp",)
+    assert not await devices.refresh()
+    assert devices.known() == {}
 
 
 async def test_without_the_tool_nothing_is_called():

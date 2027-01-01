@@ -80,7 +80,10 @@ def test_a_device_whose_name_was_taken_for_a_room_is_switched(tmp_path, home):
                 time.sleep(0.1)
             assert lights(state) == {name: "on" for name in HOUSE} | {"Ceiling Lights": "off"}
             # The list is not in the prompt, and neither is any device's name.
-            assert "Ceiling Lights" not in fake.requests[0]["messages"][0]["content"]
+            assert all(
+                "Ceiling Lights" not in request["messages"][0]["content"]
+                for request in fake.requests
+            )
             # A device added to the house is known without a restart.
             state.write_text(
                 json.dumps(
