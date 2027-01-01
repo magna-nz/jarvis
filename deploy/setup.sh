@@ -87,8 +87,10 @@ env_get() {
 token_state() {
   local token code
   [ -f "$1" ] || { echo refused; return 0; }
-  token=$(cat "$1" 2>/dev/null) || { echo unknown; return 0; }
-  # One line of the characters a token is made of, as the orchestrator reads it.
+  [ -r "$1" ] || { echo unknown; return 0; }
+  # Exactly one word in the file, as the orchestrator reads it: space around
+  # it and a Windows line ending are not part of the token.
+  token=$(tr -d '\r' <"$1" 2>/dev/null | awk 'NF { words += NF; token = $1 } END { if (words == 1) print token }')
   case $token in
     ''|*[!A-Za-z0-9._~+/=-]*) echo refused; return 0 ;;
   esac
@@ -452,6 +454,8 @@ main() {
   token_dir=$(cd "$(dirname "$token_file")" 2>/dev/null && pwd -P || true)
   if [ "$use_orchestrator" = no ]; then
     log "USE_ORCHESTRATOR=no: no token is made for the orchestrator"
+  elif [ -d "$token_file" ] || [ "$token_file" -ef "$tools_file" ] || [ "$(basename "$token_file")" = "$(basename "$tools_file")" ]; then
+    fail "HA_TOKEN_FILE must name a file for the token alone: not a directory, and not the tools file."
   elif [ -z "$token_dir" ]; then
     problem "There is no directory for $token_file, so the orchestrator has no token for Home Assistant's tools. Set HA_TOKEN_FILE to a file in a directory that exists."
   else
@@ -462,6 +466,10 @@ main() {
       *)
         log "the orchestrator has no working token for Home Assistant; one will be made"
         token_in_container="/tmp/jarvis-orchestrator-token.$$"
+        # Also if this is interrupted: the token must not stay in the container.
+        container_token=$token_in_container
+        trap 'docker compose exec -T homeassistant rm -f "$container_token" "$container_token.part" >/dev/null 2>&1 || true' EXIT
+        trap 'exit 130' INT TERM
         docker compose exec -T homeassistant rm -f "$token_in_container" "$token_in_container.part" >/dev/null 2>&1 || true
         ;;
     esac

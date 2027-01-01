@@ -36,6 +36,7 @@ import asyncio
 import contextlib
 import getpass
 import os
+import re
 import sys
 import time
 from datetime import datetime
@@ -570,6 +571,8 @@ async def ensure_jarvis(ha):
 # The name the orchestrator's token goes by in Home Assistant, under the
 # account's Security tab.
 TOKEN_NAME = "Jarvis orchestrator"
+# That name, or that name and the time a later run made its replacement.
+TOKEN_NAMES = re.compile(re.escape(TOKEN_NAME) + r"( \(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\))?")
 
 
 async def ensure_tool_server(ha):
@@ -619,7 +622,7 @@ async def make_tools_token(ha):
             token["id"]
             for token in await ha.command("auth/refresh_tokens")
             if token.get("type") == "long_lived_access_token"
-            and str(token.get("client_name", "")).startswith(TOKEN_NAME)
+            and TOKEN_NAMES.fullmatch(str(token.get("client_name", "")))
         ]
 
     # The new one is made and safely written before the earlier ones go, so
@@ -629,11 +632,13 @@ async def make_tools_token(ha):
     name = TOKEN_NAME if not earlier else f"{TOKEN_NAME} ({time.strftime('%Y-%m-%d %H:%M:%S')})"
     token = await ha.command("auth/long_lived_access_token", client_name=name, lifespan=3650)
     part = path + ".part"
+    made_part = False
     try:
         # Created for this user only, and never opened if something is there.
         # Written whole under another name first: a file at the real path is
         # always a complete token.
         handle = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        made_part = True
         with os.fdopen(handle, "w") as file:
             file.write(token + "\n")
             file.flush()
@@ -641,11 +646,13 @@ async def make_tools_token(ha):
         os.replace(part, path)
     except OSError as error:
         kind = type(error).__name__
-        with contextlib.suppress(OSError):
-            os.unlink(part)
-        for token_id in await ours():
-            if token_id not in earlier:
-                await ha.command("auth/delete_refresh_token", refresh_token_id=token_id)
+        if made_part:
+            with contextlib.suppress(OSError):
+                os.unlink(part)
+        # Only the one this run made: it is the one with this run's name.
+        for made in await ha.command("auth/refresh_tokens"):
+            if made.get("client_name") == name and made["id"] not in earlier:
+                await ha.command("auth/delete_refresh_token", refresh_token_id=made["id"])
         raise Failed(f"Could not write the token file ({kind}). The new token was removed.") from None
     for token_id in earlier:
         await ha.command("auth/delete_refresh_token", refresh_token_id=token_id)

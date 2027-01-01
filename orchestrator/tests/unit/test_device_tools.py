@@ -100,7 +100,20 @@ def test_a_single_domain_is_given_where_the_tool_takes_one():
 
 def test_the_second_try_is_the_name_alone():
     sent = {"name": "Reading Lamp", "area": "Kitchen", "domain": ["light"]}
-    assert without_the_area(TOOL, sent) == {"name": "Reading Lamp", "domain": ["light"]}
+    assert without_the_area(TOOL, sent) == {"name": "Reading Lamp"}
+    kept = {"name": "Bed Light", "area": "Hall", "floor": "Up", "domain": ["fan"], "brightness": 40}
+    assert without_the_area(TOOL, kept) == {"name": "Bed Light", "brightness": 40}
+
+
+def test_a_floor_is_not_enough_to_take_the_name_out():
+    """The lights on a floor are most of a house."""
+    sent = {"name": "lamp", "floor": "Ground"}
+    assert aim_at_devices(TOOL, sent, None) == sent
+    assert aim_at_devices(TOOL, sent, "Kitchen") == {
+        "floor": "Ground",
+        "area": "Kitchen",
+        "domain": ["light"],
+    }
 
 
 @pytest.mark.parametrize(
@@ -186,6 +199,30 @@ async def test_a_call_that_works_is_made_once(home):
     tools, off, calls = home
     result = await tools.call(OFF, '{"name": "Bed Light", "area": "Bedroom"}', room="Kitchen")
     assert result.ok and off() == {"Bed Light"} and len(calls()) == 1
+
+
+async def test_a_timeout_reported_by_the_tool_library_is_not_a_refusal(home, monkeypatch):
+    """Its timeout is a kind of the error a refusal arrives as."""
+    from mcp.shared.exceptions import MCPError, RequestTimeoutError
+
+    from jarvis_orchestrator.tools import Refusal
+
+    tools, _, _ = home
+    server, tool = tools.tools[OFF]
+    made = []
+    timeout = RequestTimeoutError.__new__(RequestTimeoutError)
+    MCPError.__init__(timeout, 408, "timed out")
+
+    async def times_out(name, arguments):
+        made.append(arguments)
+        raise timeout
+
+    monkeypatch.setattr(server._connection.client, "call_tool", times_out)
+    worked, text = await server.call(tool, {"name": "Reading Lamp", "area": "Kitchen"})
+    assert not worked and not isinstance(text, Refusal)
+    made.clear()
+    result = await tools.call(OFF, '{"name": "Reading Lamp", "area": "Kitchen"}', room="Kitchen")
+    assert not result.ok and len(made) == 1
 
 
 async def test_a_call_that_was_not_answered_is_not_made_again(home, monkeypatch):

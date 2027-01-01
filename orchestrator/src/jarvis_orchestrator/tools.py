@@ -29,6 +29,7 @@ from mcp import (
 )
 from mcp.client.stdio import get_default_environment
 from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
+from mcp.shared.exceptions import RequestTimeoutError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 log = logging.getLogger(__name__)
@@ -292,11 +293,12 @@ def aim_at_devices(tool: Tool, arguments: dict[str, Any], room: str | None) -> d
     domain = _KIND_WORDS.get(name.strip().casefold()) if isinstance(name, str) else None
     if domain is None:
         return arguments
-    area = arguments.get("area") or arguments.get("floor") or room
-    if not area:
+    # Only an area narrows it enough. A floor is not relied on: a floor of
+    # lights is most of a house.
+    if not arguments.get("area") and not room:
         return arguments
     aimed = {key: value for key, value in arguments.items() if key != "name"}
-    if not arguments.get("area") and not arguments.get("floor"):
+    if not arguments.get("area"):
         aimed["area"] = room
     if not aimed.get("domain"):
         aimed["domain"] = [domain] if tool.domain_is_list else domain
@@ -315,7 +317,9 @@ def without_the_area(tool: Tool, arguments: dict[str, Any]) -> dict[str, Any] | 
         return None
     if not isinstance(arguments.get("name"), str) or not arguments["name"].strip():
         return None
-    return {key: value for key, value in arguments.items() if key != "area"}
+    # The domain goes too: the model's guess at it can be what hid the device,
+    # and a device's own name needs no narrowing.
+    return {k: v for k, v in arguments.items() if k not in ("area", "floor", "domain")}
 
 
 class Refusal(str):
@@ -588,6 +592,8 @@ class ToolServer:
         try:
             return _token_from(config.token_file) != self._token_in_use
         except ToolConfigError:
+            # A file gone or unreadable just now is not a new token, and
+            # the connection in hand still works.
             return False
 
     async def _check(self, connection: _Connection) -> None:
@@ -726,6 +732,9 @@ class ToolServer:
             return self._lost(connection, error)
         except MCPError as error:
             # The server answered, with a refusal. The connection is fine.
+            if isinstance(error, RequestTimeoutError):
+                # Not a refusal: the server may still be doing it.
+                return False, _one_line(error)
             return False, Refusal(_one_line(error))
         except Exception as error:  # noqa: BLE001 - whatever a broken connection raises
             return self._lost(connection, error)
@@ -764,13 +773,16 @@ def _token_from(path: str) -> str:
     # Nothing is raised from inside the "except": the error caught there can
     # carry what was read, and would travel with whatever was raised.
     raw = None
-    if not Path(path).is_file():
-        raise ToolConfigError("the file named by 'token_file' is not there")
+    there = None
     try:
-        with open(path, "rb") as file:
-            raw = file.read(_MAX_TOKEN_FILE_BYTES + 1)
+        there = Path(path).is_file()
+        if there:
+            with open(path, "rb") as file:
+                raw = file.read(_MAX_TOKEN_FILE_BYTES + 1)
     except OSError:
         pass
+    if there is False:
+        raise ToolConfigError("the file named by 'token_file' is not there")
     if raw is None:
         raise ToolConfigError("the file named by 'token_file' cannot be read")
     if len(raw) > _MAX_TOKEN_FILE_BYTES:

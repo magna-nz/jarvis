@@ -30,5 +30,5 @@ __pycache__/
 .ruff_cache/
 
 # The token deploy/setup.sh makes for the orchestrator to reach Home Assistant
-orchestrator/ha-token
+orchestrator/ha-token*
 orchestrator/.ha-token.*
