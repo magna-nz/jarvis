@@ -4,6 +4,8 @@ Every value has a default that works with everything on one machine, so the
 orchestrator starts with no configuration at all next to a local Ollama.
 """
 
+from urllib.parse import urlsplit
+
 import httpx
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -46,12 +48,19 @@ class Settings(BaseSettings):
         value = value.strip().rstrip("/")
         if not value.startswith(("http://", "https://")):
             raise ValueError("must start with http:// or https://")
+        if any(c.isspace() for c in value):
+            raise ValueError("must not contain spaces")
         try:
+            parts = urlsplit(value)
+            _ = parts.port  # raises if the port is not a number from 0 to 65535
             host = httpx.URL(value).host
-        except httpx.InvalidURL as error:
+        except (ValueError, httpx.InvalidURL) as error:
             raise ValueError(f"is not a usable address: {error}") from error
         if not host:
             raise ValueError("must name a host")
+        if parts.query or parts.fragment:
+            # The path of each call is added to the end of this address.
+            raise ValueError("must not have a query or a fragment")
         return value
 
     @field_validator("llm_reasoning_effort")

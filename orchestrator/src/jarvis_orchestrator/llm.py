@@ -46,7 +46,9 @@ class OpenAICompatibleLLM:
         self.model = model
         self.reasoning_effort = reasoning_effort
         self._timeout_seconds = timeout_seconds
-        headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        headers = {"Accept-Encoding": "identity"}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
         self._client = httpx.AsyncClient(
             base_url=base_url.rstrip("/") + "/",
             headers=headers,
@@ -61,16 +63,23 @@ class OpenAICompatibleLLM:
         body: dict[str, object] = {"model": self.model, "messages": messages, "stream": False}
         if self.reasoning_effort:
             body["reasoning_effort"] = self.reasoning_effort
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self._timeout_seconds
         try:
             # httpx's own timeout is per read, so a server that drips bytes
             # would never trip it. This one covers the whole answer.
-            async with asyncio.timeout(self._timeout_seconds):
-                status, raw = await self._post(body)
+            async with asyncio.timeout_at(deadline):
+                status, raw = await self._post(body, deadline)
         except (TimeoutError, httpx.TimeoutException) as error:
-            raise LLMUnavailable(
-                f"the LLM did not answer within {self._timeout_seconds:g} seconds"
-            ) from error
-        except httpx.HTTPError as error:
+            raise self._too_slow() from error
+        except (httpx.HTTPError, OSError) as error:
+            # Closing a connection can itself fail, and that failure arrives
+            # in place of whatever ended the call. Say what really happened.
+            task = asyncio.current_task()
+            if task is not None and task.cancelling():
+                raise asyncio.CancelledError from error
+            if loop.time() >= deadline:
+                raise self._too_slow() from error
             raise LLMUnavailable(f"the LLM could not be reached: {error}") from error
 
         if status != 200:
@@ -90,8 +99,16 @@ class OpenAICompatibleLLM:
             raise LLMError("the LLM's answer was not valid text") from error
         return content
 
-    async def _post(self, body: dict[str, object]) -> tuple[int, bytes]:
+    def _too_slow(self) -> LLMUnavailable:
+        return LLMUnavailable(f"the LLM did not answer within {self._timeout_seconds:g} seconds")
+
+    async def _post(self, body: dict[str, object], deadline: float) -> tuple[int, bytes]:
+        loop = asyncio.get_running_loop()
         async with self._client.stream("POST", "chat/completions", json=body) as response:
+            # A compressed answer is expanded before it can be measured, so a
+            # few kilobytes could become gigabytes. None was asked for.
+            if response.headers.get("content-encoding", "identity").lower() != "identity":
+                raise LLMError("the LLM's answer was compressed, which was not asked for")
             chunks: list[bytes] = []
             size = 0
             async for chunk in response.aiter_bytes():
@@ -100,5 +117,9 @@ class OpenAICompatibleLLM:
                     raise LLMError(
                         f"the LLM's answer was too large (over {MAX_RESPONSE_BYTES} bytes)"
                     )
+                # Bytes already waiting arrive without a pause, and a timer
+                # only fires in a pause, so the clock is checked here too.
+                if loop.time() >= deadline:
+                    raise TimeoutError
                 chunks.append(chunk)
             return response.status_code, b"".join(chunks)

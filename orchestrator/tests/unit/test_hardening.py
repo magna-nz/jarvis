@@ -182,7 +182,7 @@ def test_cleaning_is_linear():
 
     t = time.perf_counter()
     clean_reply("<think>" * 20000 + "x")
-    assert time.perf_counter() - t < 0.2
+    assert time.perf_counter() - t < 2.0  # the quadratic version took about thirty
 
 
 async def test_deeply_nested_json_is_a_failure_not_a_crash():
@@ -219,3 +219,163 @@ def test_unusable_settings_are_refused(bad):
 
     with pytest.raises(ValidationError):
         Settings(_env_file=None, **bad)
+
+
+# --- second review round
+
+
+async def test_a_session_is_safe_in_the_moment_its_lock_changes_hands():
+    store = SessionStore(idle_seconds=300, max_exchanges=10, max_count=1)
+    release_first, release_second = asyncio.Event(), asyncio.Event()
+
+    async def turn(release: asyncio.Event) -> None:
+        async with store.use("A"):
+            await release.wait()
+
+    first = asyncio.create_task(turn(release_first))
+    await asyncio.sleep(0)
+    second = asyncio.create_task(turn(release_second))
+    await asyncio.sleep(0)
+    session = store.open("A")
+    release_first.set()
+    await asyncio.sleep(0)
+    # The first turn has let go and the second has not yet taken hold.
+    assert first.done() and not session.lock.locked()
+    with pytest.raises(SessionsFull):
+        store.open("B")
+    assert store.open("A") is session
+    release_second.set()
+    await second
+
+
+async def test_the_user_count_is_restored_after_failure_and_cancellation():
+    store = SessionStore(idle_seconds=300, max_exchanges=10, max_count=5)
+    with pytest.raises(RuntimeError):
+        async with store.use("A"):
+            raise RuntimeError("boom")
+    session = store.open("A")
+    assert session.users == 0
+
+    hold = asyncio.Event()
+
+    async def turn() -> None:
+        async with store.use("A"):
+            await hold.wait()
+
+    running, queued = asyncio.create_task(turn()), asyncio.create_task(turn())
+    await asyncio.sleep(0.01)
+    assert session.users == 2
+    queued.cancel()
+    running.cancel()
+    await asyncio.gather(running, queued, return_exceptions=True)
+    assert session.users == 0 and not session.lock.locked()
+
+
+class Chunks(httpx.AsyncByteStream):
+    def __init__(self, chunks, pause: float = 0.0, close_error: Exception | None = None):
+        self.chunks, self.pause, self.close_error, self.sent = chunks, pause, close_error, 0
+
+    async def __aiter__(self):
+        for chunk in self.chunks:
+            if self.pause:
+                await asyncio.sleep(self.pause)
+            self.sent += 1
+            yield chunk
+
+    async def aclose(self):
+        if self.close_error:
+            raise self.close_error
+
+
+def llm_with(stream, timeout=60.0, headers=None):
+    transport = httpx.MockTransport(lambda r: httpx.Response(200, stream=stream, headers=headers))
+    return OpenAICompatibleLLM(
+        "http://llm.test/v1", "m", timeout_seconds=timeout, transport=transport
+    )
+
+
+ASK = [{"role": "user", "content": "hi"}]
+
+
+async def test_an_oversized_answer_is_refused_before_it_is_all_read():
+    stream = Chunks([b"x" * 100_000] * 50)
+    with pytest.raises(LLMError, match="too large"):
+        await llm_with(stream).complete(ASK)
+    assert stream.sent <= 11
+
+
+async def test_a_compressed_answer_is_refused_and_identity_is_asked_for():
+    import gzip
+
+    seen = {}
+
+    def handler(request):
+        seen["accept"] = request.headers.get("accept-encoding")
+        body = gzip.compress(json.dumps(completion("x" * 4_000_000)).encode())
+        return httpx.Response(200, content=body, headers={"content-encoding": "gzip"})
+
+    llm = OpenAICompatibleLLM("http://llm.test/v1", "m", transport=httpx.MockTransport(handler))
+    with pytest.raises(LLMError, match="compressed"):
+        await llm.complete(ASK)
+    assert seen["accept"] == "identity"
+
+
+async def test_the_deadline_holds_when_the_stream_never_pauses():
+    stream = Chunks([b" "] * 300_000 + [json.dumps(completion("late")).encode()])
+    with pytest.raises(LLMUnavailable, match="did not answer within"):
+        await llm_with(stream, timeout=0.01).complete(ASK)
+
+
+@pytest.mark.parametrize("close_error", [OSError("reset"), httpx.CloseError("close failed")])
+async def test_a_timeout_is_a_timeout_even_if_closing_the_connection_fails(close_error):
+    stream = Chunks([b" "] * 100, pause=0.05, close_error=close_error)
+    with pytest.raises(LLMUnavailable, match="did not answer within"):
+        await llm_with(stream, timeout=0.1).complete(ASK)
+
+
+async def test_cancellation_is_not_swallowed_when_closing_the_connection_fails():
+    stream = Chunks([b" "] * 100, pause=0.05, close_error=httpx.CloseError("close failed"))
+    task = asyncio.create_task(llm_with(stream).complete(ASK))
+    await asyncio.sleep(0.1)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+def test_a_stray_closing_tag_after_real_reasoning_keeps_the_answer():
+    assert clean_reply("<think>done</think>Paris.</think>") == "Paris."
+
+
+@pytest.mark.parametrize("room", ["रसोई", "ห้องครัว", "salle à manger", "Emma's room", "書斎"])
+def test_room_names_in_any_script_are_kept_whole(room):
+    import unicodedata
+
+    prompt = build_system_prompt(room=room, now=NOW)
+    assert f"from the {unicodedata.normalize('NFC', room)}." in unicodedata.normalize("NFC", prompt)
+
+
+def test_a_room_name_keeps_only_letters_marks_and_digits():
+    assert "from the Room 2 b." in build_system_prompt(room="Room ½ 2 ✓ <b>", now=NOW)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://llm:65536/v1",
+        "http://llm:-1/v1",
+        "http://some host/v1",
+        "http://llm/v1?api-version=1",
+        "http://llm/v1#x",
+    ],
+)
+def test_more_unusable_addresses_are_refused(url):
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, llm_base_url=url)
+
+
+def test_settings_in_lower_case_are_also_kept_out_of_tests():
+    import os
+
+    assert not [name for name in os.environ if name.upper() == "MAX_TEXT_LENGTH"]

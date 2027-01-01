@@ -1,3 +1,5 @@
+import os
+
 import pytest
 
 _SETTINGS = [
@@ -13,5 +15,7 @@ def _no_machine_settings(request, monkeypatch):
     tests are the exception: they are meant to use the machine's LLM."""
     if request.node.get_closest_marker("live"):
         return
-    for name in _SETTINGS:
-        monkeypatch.delenv(name, raising=False)
+    # Settings are read whatever their case, so remove them whatever their case.
+    for name in list(os.environ):
+        if name.upper() in _SETTINGS:
+            monkeypatch.delenv(name)

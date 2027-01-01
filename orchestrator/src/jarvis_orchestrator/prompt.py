@@ -4,6 +4,7 @@ Replies are spoken, not read: one or two sentences, no lists, no markup
 (SPEC.md, section 6.1). The prompt says so in terms a small model follows.
 """
 
+import unicodedata
 from datetime import datetime
 
 SYSTEM_PROMPT = """\
@@ -44,5 +45,11 @@ def _plain(value: str) -> str:
     hyphens and apostrophes survive, and only the first forty characters, so a
     name cannot carry punctuation, line breaks or markup into the prompt.
     """
-    kept = "".join(c if c.isalnum() or c in "-'" else " " for c in value)
+    kept = "".join(c if _is_plain(c) else " " for c in value)
     return " ".join(kept.split())[:40].strip()
+
+
+def _is_plain(char: str) -> bool:
+    # Letters, the marks that many scripts spell with, and decimal digits.
+    category = unicodedata.category(char)
+    return category[0] in "LM" or category == "Nd" or char in "-'"

@@ -33,22 +33,26 @@ def clean_reply(raw: str) -> str:
     """The text to speak: the model's answer without its reasoning.
 
     Keeps only what is outside every <think> block. Blocks may nest, a block
-    that never closes hides everything after it, and a closing tag with no
+    that never closes hides everything after it, and a closing tag before any
     opening one means the opening was cut off, so everything before it goes.
     One pass over the text, whatever it holds.
     """
     kept: list[str] = []
+    seen_block = False
     depth = 0
     position = 0
     for tag in _THINK_TAG.finditer(raw):
         if depth == 0:
             kept.append(raw[position : tag.start()])
         if tag.group(1):  # closing
-            if depth == 0:
-                kept.clear()
-            else:
+            if depth > 0:
                 depth -= 1
+            elif not seen_block:
+                kept.clear()
+            # else: a spare closing tag after reasoning that was already
+            # removed. What came before it is the answer, so it stays.
         else:
+            seen_block = True
             depth += 1
         position = tag.end()
     if depth == 0:

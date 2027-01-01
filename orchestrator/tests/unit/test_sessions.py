@@ -107,7 +107,8 @@ async def test_a_session_in_the_middle_of_a_turn_does_not_expire():
     async with sessions.use("abc") as session:
         sessions.record(session, "hello", "hi")
         clock.now += 1000
-        assert sessions.open("abc") is session
+        sessions.open("someone else")  # a request that would sweep out expired sessions
+        assert len(sessions) == 2
     # Finishing a turn counts as use, so the idle period starts from here.
     clock.now += 299
     assert sessions.open("abc") is session
