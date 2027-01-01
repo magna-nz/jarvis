@@ -265,6 +265,18 @@ def _remove_room(schema: dict[str, Any], *, depth: int, alternative: bool) -> tu
     return declared, required_here
 
 
+class ToolResult(str):
+    """What a tool call gave back, as the text for the LLM, with whether it
+    worked. A string, so anything that only wants the text can ignore that."""
+
+    ok: bool
+
+    def __new__(cls, text: str, *, ok: bool) -> "ToolResult":
+        result = super().__new__(cls, text)
+        result.ok = ok
+        return result
+
+
 class Tools(Protocol):
     """What the turn loop needs from the tools, for one turn."""
 
@@ -690,10 +702,11 @@ class TurnTools:
     def specs(self) -> list[dict[str, Any]]:
         return [tool.spec() for _, tool in self.tools.values()]
 
-    async def call(self, name: str, arguments: str, *, room: str | None) -> str:
+    async def call(self, name: str, arguments: str, *, room: str | None) -> ToolResult:
         found = self.tools.get(name)
         if found is None:
-            return f"Error: there is no tool called {name[:80]!r}."[: self.max_result_chars]
+            text = f"Error: there is no tool called {name[:80]!r}."
+            return ToolResult(text[: self.max_result_chars], ok=False)
         server, tool = found
         try:
             parsed = json.loads(arguments, parse_constant=_not_json) if arguments.strip() else {}
@@ -701,9 +714,9 @@ class TurnTools:
             # infinity, and an escaped half of a surrogate pair is not text.
             json.dumps(parsed, allow_nan=False, ensure_ascii=False).encode("utf-8")
         except (ValueError, RecursionError):
-            return "Error: the arguments were not valid JSON."
+            return ToolResult("Error: the arguments were not valid JSON.", ok=False)
         if not isinstance(parsed, dict):
-            return "Error: the arguments must be a JSON object."
+            return ToolResult("Error: the arguments must be a JSON object.", ok=False)
 
         # Whatever the LLM put there, the room comes from the request.
         parsed.pop(ROOM_ARGUMENT, None)
@@ -711,14 +724,16 @@ class TurnTools:
             if room:
                 parsed[ROOM_ARGUMENT] = room
             elif tool.room_required:
-                return (
-                    "Error: this needs a room, and the request did not say which room it came from."
+                return ToolResult(
+                    "Error: this needs a room, and the request did not say which room it came"
+                    " from.",
+                    ok=False,
                 )
 
         worked, text = await server.call(tool, parsed)
         if not worked:
             text = f"Error: {text or 'the tool failed'}"
-        return text[: self.max_result_chars] or "Done."
+        return ToolResult(text[: self.max_result_chars] or "Done.", ok=worked)
 
 
 def _not_json(constant: str) -> Any:

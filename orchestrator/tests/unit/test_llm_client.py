@@ -70,8 +70,10 @@ async def test_an_error_status_is_a_failure_that_names_the_status():
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(500, text="model exploded\nbadly")
 
-    with pytest.raises(LLMError, match="HTTP 500: model exploded badly") as caught:
+    with pytest.raises(LLMError, match="HTTP 500$") as caught:
         await client(handler).complete(MESSAGES)
+    # What the server said is kept apart from the message, which gets logged.
+    assert caught.value.detail == "model exploded badly"
     assert not isinstance(caught.value, LLMUnavailable)
 
 

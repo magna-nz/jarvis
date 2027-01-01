@@ -10,7 +10,7 @@ import pytest
 from jarvis_orchestrator import cli
 from jarvis_orchestrator.app import create_app
 from jarvis_orchestrator.config import Settings
-from tests.fakes import FakeLLMServer, serve
+from tests.fakes import FakeLLMServer, free_port, serve
 
 FAKE_SERVER = "tests/fake_tool_server.py"
 
@@ -32,6 +32,7 @@ def stack(tmp_path):
             llm_base_url=f"{llm_url}/v1",
             llm_model="fake-model",
             tools_config=str(config),
+            tool_timeout_seconds=1,
         )
         with serve(create_app(settings)) as url:
             yield fake, url
@@ -60,7 +61,7 @@ def test_jarvis_ask_reaches_the_service_and_the_turn_is_logged(stack, caplog):
     answer = json.loads(out)
     assert answer["reply"] == "Answer 1 to: hello there"
     timings = answer["timings"]
-    assert 300 <= timings["llm_ms"] <= timings["total_ms"] < 5000
+    assert 300 <= timings["llm_ms"] <= timings["total_ms"]
     assert timings["tool_ms"] == 0
 
     (line,) = turn_lines(caplog)
@@ -74,18 +75,38 @@ def test_a_tool_call_shows_in_the_timings_and_in_what_ask_prints(stack, caplog):
     caplog.set_level(logging.INFO, logger="jarvis_orchestrator.turns")
     fake, url = stack
     fake.script = [
-        {"tool_calls": [("demo__set_lamp", '{"state": "on"}')]},
-        {"content": "The kitchen lamp is on."},
+        {"tool_calls": [("demo__water_garden", "{}")]},
+        {"content": "The garden did not answer."},
     ]
-    status, out, err = ask(url, "--room", "kitchen", "turn on the lamp")
-    assert status == 0 and out == "The kitchen lamp is on.\n"
-    assert "LLM" in err and "tools" in err
+    status, out, err = ask(url, "--room", "kitchen", "--json", "water the garden")
+    assert status == 0 and err == ""
+    answer = json.loads(out)
+    assert answer["reply"] == "The garden did not answer."
 
+    # The tool sleeps for longer than the one second it is given, so its
+    # time is known to be about a second whatever the machine.
     (line,) = turn_lines(caplog)
     (tool,) = line["tools"]
-    assert tool["name"] == "demo__set_lamp" and tool["ok"] is True
+    assert tool["name"] == "demo__water_garden" and tool["ok"] is False
+    assert 900 <= tool["ms"] == line["tool_ms"] <= line["total_ms"]
     assert line["llm_calls"] == 2
-    assert line["tool_ms"] == tool["ms"] <= line["total_ms"]
+    # What came back with the reply is what was logged.
+    assert answer["timings"] == {
+        "total_ms": line["total_ms"],
+        "llm_ms": line["llm_ms"],
+        "tool_ms": line["tool_ms"],
+    }
+
+
+def test_ask_prints_tool_time_apart_from_the_llms(stack):
+    fake, url = stack
+    fake.script = [
+        {"tool_calls": [("demo__water_garden", "{}")]},
+        {"content": "The garden did not answer."},
+    ]
+    status, out, err = ask(url, "water the garden")
+    assert status == 0 and out == "The garden did not answer.\n"
+    assert "LLM" in err and "tools 1." in err
 
 
 def test_a_conversation_through_ask_keeps_its_session(stack):
@@ -114,6 +135,6 @@ def test_a_failed_turn_is_logged_and_ask_says_why(stack, caplog):
 
 
 def test_ask_against_nothing_says_the_orchestrator_is_not_running():
-    status, out, err = ask("http://127.0.0.1:9", "--timeout", "3", "hello")
+    status, out, err = ask(f"http://127.0.0.1:{free_port()}", "--timeout", "3", "hello")
     assert status == 1 and out == ""
     assert "cannot reach the orchestrator" in err

@@ -102,7 +102,7 @@ def test_the_address_and_timeout_are_used_and_the_environment_is_not(monkeypatch
     run = Run()
     assert run("ask", "--url", "http://jarvis.test:9000", "--timeout", "3", "hi") == 0
     assert run.options == {
-        "base_url": "http://jarvis.test:9000",
+        "base_url": "http://jarvis.test:9000/",
         "timeout": 3.0,
         "trust_env": False,
     }
@@ -112,14 +112,14 @@ def test_the_address_can_come_from_the_environment(monkeypatch):
     monkeypatch.setenv("JARVIS_URL", "http://elsewhere.test:8700")
     run = Run()
     assert run("ask", "hi") == 0
-    assert run.options["base_url"] == "http://elsewhere.test:8700"
+    assert run.options["base_url"] == "http://elsewhere.test:8700/"
 
 
 def test_without_either_it_is_the_local_orchestrator(monkeypatch):
     monkeypatch.delenv("JARVIS_URL", raising=False)
     run = Run()
     assert run("ask", "hi") == 0
-    assert run.options["base_url"] == "http://127.0.0.1:8700"
+    assert run.options["base_url"] == "http://127.0.0.1:8700/"
 
 
 def test_lines_on_standard_input_are_one_conversation():
@@ -207,3 +207,127 @@ def test_no_command_or_an_unknown_option_is_a_usage_error(capsys):
 def test_help_exits_cleanly(capsys):
     assert cli.main(["ask", "--help"]) == 0
     assert "--room" in capsys.readouterr().out
+
+
+# --- what the review found
+
+
+def ok(**extra):
+    return httpx.Response(200, json={"reply": "Hi.", "session_id": "s"} | extra)
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(307, headers={"Location": "http:a"}),
+        httpx.Response(200, content=b"[" * 10000 + b"]" * 10000),
+        httpx.Response(200, content=b'{"reply": "Hi.", "session_id": "s", "timings": '
+                       b'{"total_ms": 1' + b"0" * 400 + b', "llm_ms": true, "tool_ms": "x"}}'),
+        httpx.Response(200, content=b"\xff\xfe not text"),
+        httpx.Response(200, json={"reply": "Hi.", "session_id": "s", "timings": [1, 2]}),
+    ],
+)  # fmt: skip
+def test_no_answer_however_odd_makes_the_command_fall_over(response):
+    run = Run(lambda request: response)
+    assert run("ask", "hi") in (0, 1)
+    assert "Traceback" not in run.err.getvalue()
+
+
+def test_an_enormous_timing_is_shown_as_unknown_not_as_a_crash():
+    run = Run(lambda request: ok(timings={"total_ms": 10**400, "llm_ms": True, "tool_ms": 0}))
+    assert run("ask", "hi") == 0
+    assert run.out.getvalue() == "Hi.\n"
+    assert run.err.getvalue().strip() == "? (LLM ?)"
+
+
+def test_a_reply_that_is_not_proper_text_is_still_printed():
+    run = Run(lambda request: httpx.Response(
+        200, content=b'{"reply": "half \\ud800 pair", "session_id": "s"}'))  # fmt: skip
+    out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+    status = cli.main(["ask", "hi"], stdout=out, stderr=run.err, client=run._client)
+    out.flush()
+    assert status == 0
+    assert out.buffer.getvalue().decode() == "half ? pair\n"
+
+
+def test_input_that_is_not_text_is_refused_plainly():
+    def lines():
+        yield "fine\n"
+        raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+
+    run = Run()
+    assert cli.main(["ask"], stdin=lines(), stdout=run.out, stderr=run.err, client=run._client) == 1
+    assert run.out.getvalue() == "Answer 1 to: fine\n"
+    assert "not valid text" in run.err.getvalue()
+
+
+def test_a_reader_that_went_away_ends_it_quietly():
+    class Closed(io.StringIO):
+        def write(self, text):
+            raise BrokenPipeError
+
+    run = Run()
+    status = cli.main(["ask", "hi"], stdout=Closed(), stderr=run.err, client=run._client)
+    assert status == 1 and "Traceback" not in run.err.getvalue()
+
+
+def test_a_conversation_cannot_go_on_without_a_session():
+    run = Run(lambda request: httpx.Response(200, json={"reply": "ok"}))
+    assert run("ask", stdin=["one\n", "two\n"]) == 1
+    assert len(run.sent) == 1  # it stopped rather than start a second conversation
+    assert "session" in run.err.getvalue()
+
+
+def test_an_empty_session_in_the_answer_does_not_replace_the_one_in_use():
+    run = Run(lambda request: httpx.Response(200, json={"reply": "ok", "session_id": ""}))
+    assert run("ask", "--session", "mine", stdin=["one\n", "two\n"]) == 1
+    assert run.sent[0]["session_id"] == "mine" and len(run.sent) == 1
+
+
+def test_a_reply_of_nothing_but_spaces_is_not_an_answer():
+    run = Run(lambda request: httpx.Response(200, json={"reply": "  \n", "session_id": "s"}))
+    assert run("ask", "hi") == 1
+    assert "no reply" in run.err.getvalue()
+
+
+@pytest.mark.parametrize("text", [[""], ["  "], ["", " "]])
+def test_text_that_is_given_but_empty_is_not_a_request_for_a_conversation(text):
+    run = Run()
+    assert run("ask", *text, stdin=["do not send this\n"]) == 2
+    assert run.sent == []
+    assert "nothing to ask" in run.err.getvalue()
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["ask", "--timeout", "nan", "hi"],
+        ["ask", "--timeout", "inf", "hi"],
+        ["ask", "--url", "http://xn--", "hi"],
+        ["ask", "--url", "http://host?api=test", "hi"],
+        ["ask", "--url", "http://host/#part", "hi"],
+        ["ask", "--url", "http://user:secret@host", "hi"],
+    ],
+)
+def test_more_wrong_use_is_refused_before_anything_is_sent(argv):
+    run = Run()
+    assert run(*argv) == 2
+    assert run.sent == [] and run.err.getvalue().startswith("jarvis: ")
+    assert "secret" not in run.err.getvalue()
+
+
+def test_an_address_with_a_path_keeps_it():
+    run = Run()
+    run.handler = lambda request: ok()
+    seen = []
+
+    def client(**options):
+        def handle(request):
+            seen.append(str(request.url))
+            return ok()
+
+        return httpx.Client(transport=httpx.MockTransport(handle), base_url=options["base_url"])
+
+    assert cli.main(["ask", "--url", "http://host/jarvis/", "hi"], stdout=run.out,
+                    stderr=run.err, client=client) == 0  # fmt: skip
+    assert seen == ["http://host/jarvis/v1/converse"]

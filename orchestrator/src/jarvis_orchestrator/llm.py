@@ -25,7 +25,15 @@ MAX_RESPONSE_BYTES = 1_000_000
 
 
 class LLMError(Exception):
-    """The LLM could not produce a reply. The message is safe to log."""
+    """The LLM could not produce a reply. The message is safe to log.
+
+    `detail` is what the LLM server itself said, if anything. It is not safe
+    to log: a server's error can quote the request back, words and all.
+    """
+
+    def __init__(self, message: str, *, detail: str = "") -> None:
+        super().__init__(message)
+        self.detail = detail
 
 
 class LLMUnavailable(LLMError):
@@ -148,7 +156,7 @@ class OpenAICompatibleLLM:
 
         if status != 200:
             detail = " ".join(raw[:400].decode("utf-8", "replace").split())[:200]
-            raise LLMError(f"the LLM answered HTTP {status}: {detail}")
+            raise LLMError(f"the LLM answered HTTP {status}", detail=detail)
         try:
             message = json.loads(raw)["choices"][0]["message"]
             content = message.get("content")

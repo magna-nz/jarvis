@@ -11,9 +11,12 @@ from .tools import ToolConfigError
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     try:
         settings = Settings()
+        logging.basicConfig(
+            level=settings.log_level.upper(),
+            format="%(asctime)s %(levelname)s %(name)s %(message)s",
+        )
         app = create_app(settings)
     except (ValidationError, ToolConfigError) as error:
         raise SystemExit(f"jarvis-orchestrator: {error}") from None

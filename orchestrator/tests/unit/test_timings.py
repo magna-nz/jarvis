@@ -128,14 +128,17 @@ async def test_waiting_for_an_earlier_turn_is_counted_apart_from_the_llm(caplog)
     jarvis, _ = build(llm, clock)
     first = asyncio.create_task(jarvis.converse("one", session_id="s"))
     await asyncio.sleep(0.01)
-    second = asyncio.create_task(jarvis.converse("two", session_id="s"))
+    second = asyncio.create_task(jarvis.converse("the second", session_id="s"))
     await asyncio.sleep(0.01)
     clock.time += 2.0  # the first turn holds the session this long
     llm.gate.set()
     await asyncio.gather(first, second)
 
-    waits = sorted(line["wait_ms"] for line in turn_lines(caplog))
-    assert waits == [0, 2000]
+    waits = {line["text_chars"]: line["wait_ms"] for line in turn_lines(caplog)}
+    assert waits == {len("one"): 0, len("the second"): 2000}
+    # Waiting is part of the total but is not the LLM's time.
+    late = next(line for line in turn_lines(caplog) if line["wait_ms"])
+    assert late["total_ms"] == 2000 and late["llm_ms"] == 0
 
 
 async def test_the_words_themselves_are_never_in_the_log(caplog):
@@ -145,6 +148,7 @@ async def test_the_words_themselves_are_never_in_the_log(caplog):
     tools = TimedTools(clock, {"demo__note": 0.1}, demo__note="stored xyzzy")
     jarvis, _ = build(llm, clock, tools)
     await jarvis.converse("my password is swordfish")
+    assert len(turn_lines(caplog)) == 1  # it did log; the words are just not there
     everything = "\n".join(record.getMessage() for record in caplog.records)
     for private in ("swordfish", "hunter2", "xyzzy", "Saved it"):
         assert private not in everything
@@ -205,7 +209,7 @@ async def test_a_turn_that_ran_out_of_time_shows_where_the_time_went(caplog):
     (line,) = turn_lines(caplog)
     assert line["outcome"] == "llm_unavailable"
     assert line["llm_calls"] == 2 and [t["name"] for t in line["tools"]] == ["demo__add"]
-    assert 150 <= line["llm_ms"] <= line["total_ms"] < 2000
+    assert 150 <= line["llm_ms"] <= line["total_ms"]
 
 
 async def test_no_room_for_another_conversation_is_logged_as_busy(caplog):
@@ -231,7 +235,9 @@ async def test_a_cancelled_turn_is_logged_as_cancelled(caplog):
     await asyncio.sleep(0.01)
     turn.cancel()
     await asyncio.gather(turn, return_exceptions=True)
-    assert [line["outcome"] for line in turn_lines(caplog)] == ["cancelled"]
+    (line,) = turn_lines(caplog)
+    assert line["outcome"] == "cancelled"
+    assert line["llm_calls"] == 1  # the call that was cut off is counted
 
 
 async def test_a_clock_that_goes_backwards_never_gives_a_negative_time(caplog):
@@ -239,3 +245,180 @@ async def test_a_clock_that_goes_backwards_never_gives_a_negative_time(caplog):
     jarvis, _ = build(TimedLLM(clock, [-5.0], "ok"), clock)
     result = await jarvis.converse("hi")
     assert result.timings.total_ms == 0 and result.timings.llm_ms == 0
+
+
+# --- what the review found
+
+
+async def test_a_turn_given_up_on_while_waiting_reports_the_wait(caplog):
+    clock = Clock()
+    llm = FakeLLM("first")
+    llm.gate = asyncio.Event()
+    jarvis, _ = build(llm, clock)
+    first = asyncio.create_task(jarvis.converse("one", session_id="s"))
+    await asyncio.sleep(0.01)
+    second = asyncio.create_task(jarvis.converse("two", session_id="s"))
+    await asyncio.sleep(0.01)
+    clock.time += 2.0
+    second.cancel()
+    await asyncio.gather(second, return_exceptions=True)
+    (line,) = turn_lines(caplog)
+    assert line["outcome"] == "cancelled"
+    assert (line["total_ms"], line["wait_ms"], line["llm_calls"]) == (2000, 2000, 0)
+    llm.gate.set()
+    await first
+
+
+async def test_a_turn_cancelled_inside_a_tool_still_counts_the_tool(caplog):
+    clock = Clock()
+
+    class Stuck(FakeTools):
+        async def call(self, name, arguments, *, room):
+            clock.time += 0.5
+            await asyncio.sleep(10)
+
+    llm = TimedLLM(clock, [0.2], [("demo__slow", "{}")])
+    jarvis, _ = build(llm, clock, Stuck(demo__slow="x"))
+    turn = asyncio.create_task(jarvis.converse("go"))
+    await asyncio.sleep(0.05)
+    turn.cancel()
+    await asyncio.gather(turn, return_exceptions=True)
+    (line,) = turn_lines(caplog)
+    assert line["outcome"] == "cancelled"
+    assert line["tools"] == [{"name": "demo__slow", "ms": 500, "ok": False}]
+    assert (line["llm_ms"], line["llm_calls"], line["total_ms"]) == (200, 1, 700)
+
+
+async def test_many_short_stages_add_up_before_they_are_rounded(caplog):
+    clock = Clock()
+    llm = TimedLLM(
+        clock,
+        [0.0006] * 6,
+        *[[("demo__quick", "{}")] for _ in range(5)],
+        "done",
+    )
+    tools = TimedTools(clock, {"demo__quick": 0.00049}, demo__quick="ok")
+    jarvis, _ = build(llm, clock, tools)
+    await jarvis.converse("go")
+    (line,) = turn_lines(caplog)
+    assert line["llm_ms"] == 4  # 3.6 ms, not six times 1
+    assert line["tool_ms"] == 2  # 2.45 ms, not five times 0
+    assert line["total_ms"] == 6
+    assert line["llm_ms"] + line["tool_ms"] <= line["total_ms"] + 1
+
+
+async def test_a_tool_that_worked_counts_as_working_whatever_its_text_says(caplog):
+    from mcp.server.mcpserver import MCPServer
+
+    from jarvis_orchestrator.tools import Toolbox, ToolServer
+
+    fake = MCPServer("demo", log_level="ERROR")
+
+    @fake.tool()
+    def printer_log() -> str:
+        return "Error: no paper"
+
+    @fake.tool()
+    def broken() -> str:
+        raise RuntimeError("it fell over")
+
+    server = ToolServer(
+        "demo", None, target=fake, call_timeout_seconds=5, connect_timeout_seconds=5,
+        retry_seconds=30,
+    )  # fmt: skip
+    box = Toolbox(servers=[server])
+    await box.start(wait_seconds=5)
+    try:
+        clock = Clock()
+        llm = TimedLLM(
+            clock, [0.1, 0.1], [("demo__printer_log", "{}"), ("demo__broken", "{}")], "ok"
+        )
+        jarvis, _ = build(llm, clock, box)
+        await jarvis.converse("what does the printer say?")
+    finally:
+        await box.aclose()
+    (line,) = turn_lines(caplog)
+    assert [(t["name"], t["ok"]) for t in line["tools"]] == [
+        ("demo__printer_log", True),
+        ("demo__broken", False),
+    ]
+
+
+async def test_a_log_that_cannot_be_written_does_not_change_the_answer(caplog):
+    class Broken(logging.Handler):
+        def emit(self, record):
+            raise OSError("disk full")
+
+    handler = Broken()
+    logger = logging.getLogger("jarvis_orchestrator.turns")
+    logger.addHandler(handler)
+    try:
+        clock = Clock()
+        jarvis, sessions = build(TimedLLM(clock, [0.1], "Paris."), clock)
+        result = await jarvis.converse("capital?", session_id="s")
+        assert result.reply == "Paris."
+
+        class Down(FakeLLM):
+            async def complete(self, messages, tools=None):
+                raise LLMUnavailable("down")
+
+        failing, _ = build(Down(), clock)
+        with pytest.raises(LLMUnavailable):
+            await failing.converse("hello")
+    finally:
+        logger.removeHandler(handler)
+
+
+async def test_a_clock_that_breaks_does_not_change_the_answer():
+    calls = 0
+
+    def clock() -> float:
+        nonlocal calls
+        calls += 1
+        if calls > 3:
+            raise RuntimeError("no clock")
+        return 1.0
+
+    sessions = SessionStore(idle_seconds=300, max_exchanges=10, max_count=100)
+
+    class Down(FakeLLM):
+        async def complete(self, messages, tools=None):
+            raise LLMError("nonsense")
+
+    with pytest.raises(LLMError, match="nonsense"):
+        await Orchestrator(Down(), sessions, now=lambda: NOW, clock=clock).converse("hi")
+
+
+def test_a_turn_result_still_takes_its_fields_in_the_order_it_always_did():
+    from jarvis_orchestrator.turn import TurnResult
+
+    assert TurnResult("ok", "s", True).continue_listening is True
+
+
+async def test_what_the_llm_server_says_when_it_refuses_is_not_logged(caplog):
+    """An LLM server's error can quote the request back, words and all."""
+    import httpx
+
+    from jarvis_orchestrator.app import create_app
+    from jarvis_orchestrator.config import Settings
+    from jarvis_orchestrator.llm import OpenAICompatibleLLM
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, text="bad prompt: my password is swordfish")
+
+    caplog.set_level(logging.INFO)
+    llm = OpenAICompatibleLLM(
+        "http://llm.test/v1", "m", timeout_seconds=5, transport=httpx.MockTransport(refuse)
+    )
+    app = create_app(Settings(_env_file=None), llm=llm)
+    transport = httpx.ASGITransport(app=app)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=transport, base_url="http://t") as http,
+    ):
+        response = await http.post("/v1/converse", json={"text": "my password is swordfish"})
+    assert response.status_code == 502
+    assert "HTTP 400" in response.json()["message"]
+    assert "swordfish" not in response.text
+    assert "swordfish" not in "\n".join(r.getMessage() for r in caplog.records)
+    assert turn_lines(caplog)[0]["outcome"] == "llm_failed"

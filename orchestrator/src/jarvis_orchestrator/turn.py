@@ -22,42 +22,67 @@ from .tools import Tools
 # The per-turn timing line has a logger of its own, so it can be sent
 # somewhere else or switched off without touching the rest.
 turn_log = logging.getLogger("jarvis_orchestrator.turns")
+log = logging.getLogger(__name__)
 
 # The tags some models put around their reasoning. It is never spoken.
 _THINK_TAG = re.compile(r"<(/?)think>", re.IGNORECASE)
 
 
+def _ms(seconds: float) -> int:
+    return max(0, round(seconds * 1000))
+
+
 @dataclass(frozen=True)
 class ToolTiming:
     name: str
-    ms: int
+    seconds: float
     ok: bool
+
+    @property
+    def ms(self) -> int:
+        return _ms(self.seconds)
 
 
 @dataclass
 class Timings:
-    """Where one turn's time went (SPEC.md, 7). All in milliseconds."""
+    """Where one turn's time went (SPEC.md, 7).
 
-    total_ms: int = 0
+    Kept in seconds and rounded to milliseconds only when read, so many short
+    stages add up to what they really took.
+    """
+
+    total: float = 0.0
     # Waiting for an earlier turn on the same session to finish.
-    wait_ms: int = 0
-    llm_ms: int = 0
+    wait: float = 0.0
+    llm: float = 0.0
     llm_calls: int = 0
     tools: list[ToolTiming] = field(default_factory=list)
 
     @property
+    def total_ms(self) -> int:
+        return _ms(self.total)
+
+    @property
+    def wait_ms(self) -> int:
+        return _ms(self.wait)
+
+    @property
+    def llm_ms(self) -> int:
+        return _ms(self.llm)
+
+    @property
     def tool_ms(self) -> int:
-        return sum(tool.ms for tool in self.tools)
+        return _ms(sum(tool.seconds for tool in self.tools))
 
 
 @dataclass(frozen=True)
 class TurnResult:
     reply: str
     session_id: str
-    timings: Timings = field(default_factory=Timings)
     # Asks the puck to reopen the microphone for an answer to a question
     # Jarvis just asked. Nothing asks questions yet, so it is always false.
     continue_listening: bool = False
+    timings: Timings = field(default_factory=Timings)
 
 
 def clean_reply(raw: str) -> str:
@@ -120,7 +145,10 @@ class Orchestrator:
         A failed turn leaves the session's history as it was, so the person
         can simply ask again.
         """
-        started = self._clock()
+        try:
+            started = self._clock()
+        except Exception:  # noqa: BLE001 - as in _since
+            started = 0.0
         timings = Timings()
         facts: dict[str, Any] = {"session": session_id, "room": room, "text_chars": len(text)}
         outcome = "error"
@@ -141,11 +169,24 @@ class Orchestrator:
             outcome = "cancelled"
             raise
         finally:
-            timings.total_ms = self._ms_since(started)
-            _log_turn(outcome, timings, facts)
+            # Measuring and logging must never change what the turn returns
+            # or raises: a full disk is not a reason to lose an answer.
+            try:
+                timings.total = self._since(started)
+                if not facts.get("held"):
+                    # Given up on while still waiting for the session.
+                    timings.wait = timings.total
+                _log_turn(outcome, timings, facts)
+            except Exception:  # noqa: BLE001
+                log.debug("the turn's timing line could not be written", exc_info=True)
 
-    def _ms_since(self, started: float) -> int:
-        return max(0, round((self._clock() - started) * 1000))
+    def _since(self, started: float) -> float:
+        # Never raises and never negative: it is called where a turn is
+        # ending, and must not put an error of its own in the way.
+        try:
+            return max(0.0, self._clock() - started)
+        except Exception:  # noqa: BLE001
+            return 0.0
 
     async def _converse(
         self,
@@ -163,7 +204,8 @@ class Orchestrator:
                 asyncio.timeout(self._turn_timeout_seconds) as deadline,
                 self._sessions.use(session_id) as session,
             ):
-                timings.wait_ms = self._ms_since(started)
+                timings.wait = self._since(started)
+                facts["held"] = True
                 facts["session"] = session.id
                 # The tools are fixed here for the whole turn: what the LLM is
                 # shown is exactly what its calls can reach.
@@ -218,13 +260,13 @@ class Orchestrator:
             # answer has to be words. Each round with tools makes at least one
             # call, so this loop runs at most max_tool_calls + 1 times.
             offered = specs if calls_made < self._max_tool_calls else []
-            asked = self._clock()
+            asked = self._since(0.0)
             try:
                 answer = await self._llm.complete(messages, offered or None)
             finally:
                 # Counted even when the call fails or is cut off: a turn that
                 # timed out is the one whose timings matter most.
-                timings.llm_ms += self._ms_since(asked)
+                timings.llm += self._since(asked)
                 timings.llm_calls += 1
             if not answer.tool_calls:
                 reply = clean_reply(answer.content)
@@ -247,16 +289,17 @@ class Orchestrator:
                     result = f"Error: there is no tool called {call.name[:80]!r}."
                 else:
                     calls_made += 1
-                    called = self._clock()
-                    result = "Error: the call did not finish."
+                    called = self._since(0.0)
+                    worked = False
                     try:
                         result = await tools.call(call.name, call.arguments, room=room)
+                        # The tools say whether it worked. Text alone cannot:
+                        # a tool may rightly return words that begin "Error:".
+                        worked = getattr(result, "ok", not result.startswith("Error:"))
                     finally:
                         timings.tools.append(
                             ToolTiming(
-                                name=call.name[:80],
-                                ms=self._ms_since(called),
-                                ok=not result.startswith("Error:"),
+                                name=call.name[:80], seconds=self._since(called), ok=bool(worked)
                             )
                         )
                 messages.append({"role": "tool", "tool_call_id": call.id, "content": result})

@@ -72,7 +72,9 @@ understood. An empty line or Ctrl-D ends it. Lines piped in work the same way.
 
 The reply goes to standard output and the timings to standard error, so the
 reply can be piped on its own. The exit status is 0 for an answer, 1 when
-there was none (the reason is printed), and 2 for a wrong option.
+there was none (the reason is printed), and 2 for a wrong option. Text that
+is given but empty, as from an unset shell variable, is a wrong option and
+not a request for a conversation.
 
 ## The endpoint
 
@@ -128,7 +130,9 @@ JSON.
 | `exchanges` | How many exchanges the conversation now holds |
 
 What was said and what was answered are never in the log, only their lengths.
-A failed request is logged too, with the time it had spent.
+A failed request is logged too, with the time it had spent. When the LLM
+server refuses a request, what it said is left out as well, because it can
+quote the request back; `LOG_LEVEL=debug` shows it, and is for debugging only.
 
 To see only these lines:
 
@@ -234,6 +238,7 @@ How it behaves:
 | Variable | Default | |
 |---|---|---|
 | `TOOLS_CONFIG` | empty | The tool server file. Empty means `tools.toml` here if it exists |
+| `LOG_LEVEL` | `info` | `debug`, `info`, `warning` or `error` |
 | `MAX_TOOL_CALLS_PER_TURN` | `5` | |
 | `TURN_TIMEOUT_SECONDS` | `120` | For one whole request |
 | `TOOL_TIMEOUT_SECONDS` | `10` | For one tool call |

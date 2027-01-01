@@ -38,12 +38,16 @@ def test_converse_matches_the_spec():
     with client(FakeLLM("Showers in the morning, clearing by lunch.")) as http:
         response = http.post("/v1/converse", json=body)
     assert response.status_code == 200
-    assert response.json() == {
+    answer = response.json()
+    timings = answer.pop("timings")
+    assert answer == {
         "reply": "Showers in the morning, clearing by lunch.",
         "session_id": "01JCX4",
         "continue_listening": False,
-        "timings": {"total_ms": 0, "llm_ms": 0, "tool_ms": 0},
     }
+    assert set(timings) == {"total_ms", "llm_ms", "tool_ms"}
+    assert all(type(value) is int and value >= 0 for value in timings.values())
+    assert timings["llm_ms"] <= timings["total_ms"] and timings["tool_ms"] == 0
 
 
 def test_only_text_is_required_and_a_session_id_is_made():

@@ -203,6 +203,9 @@ def create_app(
             return _error(503, "llm_unavailable", str(error))
         except LLMError as error:
             log.warning("LLM failed: %s", error)
+            if error.detail:
+                # Only when debugging: it may repeat what the person said.
+                log.debug("the LLM server said: %s", error.detail)
             return _error(502, "llm_failed", str(error))
         return ConverseResponse(
             reply=result.reply,
