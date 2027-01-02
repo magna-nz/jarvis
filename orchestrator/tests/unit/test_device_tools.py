@@ -281,3 +281,86 @@ async def test_a_call_that_was_not_answered_is_not_made_again(home, monkeypatch)
     monkeypatch.setattr(server, "call", unanswered)
     result = await tools.call(OFF, '{"name": "Reading Lamp", "area": "Kitchen"}', room="Kitchen")
     assert not result.ok and len(made) == 1
+
+
+# --- with the devices' names known
+
+
+@pytest.fixture
+async def named_home(home, tmp_path):
+    """The same house, with the orchestrator knowing what is in it, and a
+    second server that knows nothing."""
+    from jarvis_orchestrator.devices import Devices
+
+    tools, off, calls = home
+    server = next(iter(tools.tools.values()))[0]
+    box = Toolbox(servers=[server], max_result_chars=4000)
+    devices = Devices(box, refresh_seconds=60)
+    assert await devices.refresh()
+    box.devices = devices.known
+    return box, devices, off, calls
+
+
+async def test_a_device_whose_name_was_taken_for_an_area_is_switched(named_home):
+    box, _, off, calls = named_home
+    result = await box.call(OFF, '{"area": "Ceiling", "domain": ["light"]}', room="Kitchen")
+    assert result.ok and off() == {"Ceiling Lights"}
+    assert calls() == [{"to": "off", "name": "Ceiling Lights", "area": None, "domain": ["light"]}]
+
+
+async def test_the_other_corrections_work_as_before_with_the_names_known(named_home):
+    box, _, off, _ = named_home
+    # "The lamp" in the kitchen: the lights in the kitchen.
+    assert (await box.call(OFF, '{"name": "Lamp"}', room="Kitchen")).ok
+    assert off() == {"Kitchen Lights"}
+    # A device by name, with the room the model added: the name alone.
+    assert (await box.call(OFF, '{"name": "Reading Lamp", "area": "Kitchen"}', room="Kitchen")).ok
+    assert off() == {"Kitchen Lights", "Reading Lamp"}
+    # A real area stays an area.
+    assert (await box.call(OFF, '{"area": "Bedroom", "domain": ["light"]}', room=None)).ok
+    assert off() == {"Kitchen Lights", "Reading Lamp", "Bed Light"}
+
+
+async def test_the_room_the_request_came_from_is_never_taken_for_a_name(named_home):
+    """Someone in a room with no devices says "the lamp". The room was not
+    their word for a device, whatever is called that."""
+    box, _, off, calls = named_home
+    result = await box.call(OFF, '{"name": "Lamp"}', room="Reading")
+    assert not result.ok and off() == set()
+    assert calls()[-1]["area"] == "Reading" and calls()[-1]["name"] is None
+
+
+async def test_the_room_the_model_passed_as_it_was_told_to_is_not_a_name(named_home):
+    box, _, off, calls = named_home
+    result = await box.call(OFF, '{"area": "Reading", "domain": ["light"]}', room="Reading")
+    assert not result.ok and off() == set()
+    assert calls()[-1]["area"] == "Reading"
+
+
+async def test_one_servers_names_are_not_used_on_another(named_home):
+    import dataclasses
+
+    box, devices, off, _ = named_home
+    known = devices.known()["home-assistant"]
+    tools = dataclasses.replace(box.snapshot(), devices={"another-server": known})
+    result = await tools.call(OFF, '{"area": "Ceiling", "domain": ["light"]}', room=None)
+    assert not result.ok and "area does not exist" in result and off() == set()
+    tools = dataclasses.replace(tools, devices={"home-assistant": known})
+    assert (await tools.call(OFF, '{"area": "Ceiling", "domain": ["light"]}', room=None)).ok
+
+
+async def test_a_list_is_not_used_once_its_server_stops_offering_the_tool(named_home):
+    """Before the next read notices: the list belongs to what is offered now."""
+    box, devices, off, _ = named_home
+    server = box.servers[0]
+    kept = server._connection.tools
+    server._connection.tools = {
+        name: tool for name, tool in kept.items() if "GetLiveContext" not in name
+    }
+    try:
+        assert box.snapshot().devices == {}
+        result = await box.call(OFF, '{"area": "Ceiling", "domain": ["light"]}', room=None)
+        assert not result.ok and off() == set()
+    finally:
+        server._connection.tools = kept
+    assert box.snapshot().devices.keys() == {"home-assistant"}

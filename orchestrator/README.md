@@ -340,11 +340,21 @@ uv run jarvis ask --room Bedroom "turn off the light"
   area. (Not after a timeout: the first call may still be running.)
   An area is never tried alone, so a device that does not exist switches
   nothing.
-- **What it cannot do yet.** Nothing tells the LLM what your devices are
-  called. A request that names a room and a kind of thing works; a device
-  whose name sounds like a room ("the ceiling lights") is looked for as a
-  room and not found
-  ([#83](https://github.com/magna-nz/jarvis/issues/83)).
+- **A device whose name sounds like a room.** Asked for "the ceiling
+  lights", the model asks for the lights in an area called Ceiling, and
+  Home Assistant finds no such area. So every five minutes
+  (`DEVICES_REFRESH_SECONDS`) the orchestrator asks Home Assistant's
+  `GetLiveContext` tool what the devices are called, and puts that call
+  right itself: when no area has that name and exactly one device of that
+  kind has a name starting with it, the call names that device. A real
+  area always wins, and two devices that both fit change nothing. The list
+  is read in the background, never while someone is waiting, and a read
+  that fails keeps the last list. `GetLiveContext` must be among the tools
+  the server may offer (`only`), as it is in the file `deploy/setup.sh`
+  writes.
+  The list is not put in the prompt. That was tried and measured: the
+  model found the ceiling lights five times in ten, and took "the lamp" for
+  the device called Reading Lamp ten times in ten.
 - Typed into Home Assistant's Assist box, "turn off the kitchen lights" is
   handled by Home Assistant itself and never reaches the orchestrator. That
   is the local-first setting, and it is the faster path.
@@ -410,6 +420,7 @@ How it behaves:
 | `TOOL_CONNECT_TIMEOUT_SECONDS` | `10` | For connecting, and for waiting at start |
 | `TOOL_RETRY_SECONDS` | `30` | Before a server that is down is tried again |
 | `MAX_TOOL_RESULT_CHARS` | `4000` | The most text kept from one tool result |
+| `DEVICES_REFRESH_SECONDS` | `300` | How often the devices' names are read from Home Assistant, to put right a call that takes a device's name for a room; `0` never |
 
 To try it without Home Assistant, point it at the small tool server the tests
 use:

@@ -8,6 +8,7 @@ house itself, not at what the model said it did.
 
 import json
 import sys
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -44,6 +45,10 @@ def jarvis(settings, state_file, tmp_path_factory) -> Iterator[httpx.Client]:  #
     with serve(create_app(with_tools)) as url, httpx.Client(base_url=url, timeout=120) as http:
         assert http.get("/healthz").json()["tool_servers"] == {"home-assistant": "connected"}
         http.post("/v1/converse", json={"text": "Hello."}).raise_for_status()
+        # The names of the devices are read in the background, just after
+        # the start; DEVICES_REFRESH_SECONDS=0 measures how it goes without.
+        if with_tools.devices_refresh_seconds:
+            time.sleep(2)
         yield http
 
 
@@ -136,13 +141,10 @@ def test_a_question_about_a_device_is_answered_from_its_real_state(jarvis, house
     assert " off" in f" {reply}" and now()["Bed Light"] == "off", reply
 
 
-@pytest.mark.xfail(
-    reason="nothing tells the model what the devices are called: issue #83", strict=False
-)
 def test_a_device_whose_name_sounds_like_a_room_is_found(jarvis, house):
-    """ "The ceiling lights" is taken for the lights in a room called Ceiling,
-    and the model does not try again with the words as a name. Measured at 0
-    in 10 with qwen3:8b. Kept to show when a prompt or a model changes that."""
+    """ "The ceiling lights" was taken for the lights in a room called
+    Ceiling: 0 in 10 with qwen3:8b, until the orchestrator knew what the
+    devices are called and put the call right (issue #83)."""
     _, now = house
     reply = ask(jarvis, "Turn off the ceiling lights.")["reply"]
     assert now() == ALL_ON | {"Ceiling Lights": "off"}, reply

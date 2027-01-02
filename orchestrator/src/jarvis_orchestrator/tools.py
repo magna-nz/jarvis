@@ -15,6 +15,7 @@ import os
 import re
 import sys
 import tomllib
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -32,6 +33,8 @@ from mcp.client.stdio import get_default_environment
 from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
 from mcp.shared.exceptions import RequestTimeoutError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+from .devices import LIVE_CONTEXT, Device, named_not_in
 
 log = logging.getLogger(__name__)
 
@@ -849,6 +852,8 @@ class Toolbox:
 
     servers: list[Any] = field(default_factory=list)
     max_result_chars: int = 4000
+    # What the devices are called just now; see devices.py.
+    devices: Callable[[], Mapping[str, Sequence[Device]]] = dict
 
     @classmethod
     def from_configs(
@@ -907,7 +912,15 @@ class Toolbox:
     def snapshot(self) -> "TurnTools":
         """The tools as they are now, fixed for the length of one turn."""
         tools = {tool.name: (server, tool) for server in self.servers for tool in server.tools()}
-        return TurnTools(tools=tools, max_result_chars=self.max_result_chars)
+        # A server's list of devices counts only while it still offers the
+        # tool the list was read from.
+        listing = {
+            server.name
+            for server, tool in tools.values()
+            if tool.remote_name.split("__")[-1] == LIVE_CONTEXT
+        }
+        devices = {name: known for name, known in self.devices().items() if name in listing}
+        return TurnTools(tools=tools, max_result_chars=self.max_result_chars, devices=devices)
 
     def specs(self) -> list[dict[str, Any]]:
         return self.snapshot().specs()
@@ -927,6 +940,8 @@ class TurnTools:
 
     tools: dict[str, tuple[Any, Tool]]
     max_result_chars: int
+    # What each server's devices are called, for putting a call right.
+    devices: Mapping[str, Sequence[Device]] = field(default_factory=dict)
 
     def specs(self) -> list[dict[str, Any]]:
         return [tool.spec() for _, tool in self.tools.values()]
@@ -959,7 +974,13 @@ class TurnTools:
                     ok=False,
                 )
 
+        # Only an area the model gave can be a device's name taken for a
+        # room: one filled in from the request is where the person is.
+        area_given = bool(parsed.get("area"))
         parsed = aim_at_devices(tool, parsed, room)
+        if tool.finds_devices and area_given:
+            known = self.devices.get(getattr(server, "name", ""), ())
+            parsed = named_not_in(known, parsed, room=room)
         worked, text = await server.call(tool, parsed)
         if not worked and isinstance(text, Refusal):
             # Only after the server answered: a call that timed out may
