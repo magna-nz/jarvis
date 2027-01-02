@@ -118,6 +118,8 @@ def judge(case: dict[str, Any], after: After, devices: list[str]) -> Verdict:
         if made.get("state") != "pending":
             why.append(f"the reminder made is {made.get('state')}, not waiting")
         due = datetime.fromisoformat(made["due"])
+        if due.tzinfo is None:
+            due = due.astimezone()
         want = expected_due(expect, after.asked_at)
         if abs((due - want).total_seconds()) > MINUTES_SLACK * 60:
             why.append(
@@ -155,7 +157,7 @@ def _says(reply: str, words: str) -> bool:
 def unspeakable(reply: str) -> list[str]:
     """What is wrong with a reply as something to be said aloud."""
     why = []
-    if not reply.strip():
+    if not reply.replace("\u200b", "").strip():
         why.append("the reply is empty")
     if len(reply.split()) > MAX_WORDS:
         why.append(f"the reply is {len(reply.split())} words long")

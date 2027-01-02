@@ -1,7 +1,7 @@
 """The evaluation's own parts: the request file, the judge and the report.
 No model is asked anything here."""
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -132,6 +132,7 @@ def test_a_reply_is_read_by_whole_words():
         ("It is twenty-five past six, and the lamp is on.", True),
         ("", False),
         ("word " * 61, False),
+        ("\u200b", False),
         ("**Paris** is the capital.", False),
         ("1. Mercury\n2. Venus", False),
         ("- Mercury\n- Venus", False),
@@ -354,4 +355,5 @@ def test_minutes_are_counted_in_a_zone_that_has_daylight_saving():
     asked = datetime(2027, 4, 4, 2, 50, tzinfo=ZoneInfo("Australia/Melbourne"))
     assert asked.utcoffset() == timedelta(hours=11)
     due = expected_due({"in_minutes": 20}, asked)
-    assert (due - asked).total_seconds() == 20 * 60
+    # In UTC: two times in one zone are subtracted as the clock reads them.
+    assert (due.astimezone(UTC) - asked.astimezone(UTC)).total_seconds() == 20 * 60

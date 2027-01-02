@@ -298,8 +298,10 @@ def aim_at_devices(tool: Tool, arguments: dict[str, Any], room: str | None) -> d
         return arguments
     # One domain given as text where the tool takes a list of them: the
     # server would turn the call away for its shape alone.
-    if tool.domain_is_list and isinstance(arguments.get("domain"), str):
-        arguments = {**arguments, "domain": [arguments["domain"]]}
+    # (Empty text is no domain at all, and is left for what follows.)
+    given = arguments.get("domain")
+    if tool.domain_is_list and isinstance(given, str) and given.strip():
+        arguments = {**arguments, "domain": [given]}
     name = arguments.get("name")
     domain = _KIND_WORDS.get(name.strip().casefold()) if isinstance(name, str) else None
     if domain is None:

@@ -392,7 +392,7 @@ def test_a_tool_whose_domain_is_text_keeps_it_as_text():
 async def test_a_text_domain_reaches_the_server_as_a_list(home):
     tools, off, calls = home
     result = await tools.call(OFF, '{"area": "Kitchen", "domain": "light"}', room=None)
-    assert result.ok, result.text
+    assert result.ok, str(result)
     assert off() == {"Kitchen Lights"} and calls()[-1]["domain"] == ["light"]
 
 
@@ -401,3 +401,14 @@ def test_a_list_offered_as_one_of_is_still_a_list():
     schema = {"type": "object", "properties": {"name": {}, "area": {}, "domain": domain}}
     tool = describe_tool("other", "switch", "", schema)
     assert aim_at_devices(tool, {"area": "Kitchen", "domain": "light"}, None)["domain"] == ["light"]
+
+
+def test_an_empty_text_domain_is_no_domain():
+    assert aim_at_devices(TOOL, {"name": "lamp", "domain": ""}, "Kitchen") == {
+        "area": "Kitchen",
+        "domain": ["light"],
+    }
+    assert aim_at_devices(TOOL, {"area": "Kitchen", "domain": ""}, None) == {
+        "area": "Kitchen",
+        "domain": "",
+    }
