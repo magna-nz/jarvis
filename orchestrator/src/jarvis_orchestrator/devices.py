@@ -211,55 +211,12 @@ _KINDS = frozenset(
 # may name another thing, a place, or what to leave as it is.
 _AROUND = frozenset(
     [
-        "turn",
-        "switch",
-        "put",
-        "flick",
-        "set",
-        "dim",
-        "brighten",
-        "on",
-        "off",
-        "up",
-        "down",
-        "to",
-        "the",
-        "my",
-        "our",
-        "please",
-        "can",
-        "could",
-        "would",
-        "will",
-        "you",
-        "jarvis",
-        "hey",
-        "ok",
-        "okay",
-        "now",
-        "for",
-        "me",
-        "just",
-        "a",
-        "bit",
-        "little",
-        "is",
-        "are",
-        "at",
-        "percent",
-        "i",
-        "want",
-        "need",
-        "like",
-        "id",
-        "we",
-        "us",
-        "lets",
-        "have",
-        "thanks",
-        "thank",
+        "turn", "switch", "put", "flick", "set", "dim", "brighten", "on", "off", "up", "down",
+        "to", "the", "my", "our", "please", "can", "could", "would", "will", "you", "jarvis",
+        "hey", "ok", "okay", "now", "for", "me", "just", "a", "bit", "little", "is", "are",
+        "percent", "i", "want", "need", "id", "lets", "thanks", "thank",
     ]
-)
+)  # fmt: skip
 # Longer than this is not a plain request for one thing.
 _MAX_SAID = 200
 
@@ -326,6 +283,14 @@ def named_in_words(
     if len(found) != 1:
         return arguments
     device, name = found[0]
+    # Part of a longer name: "the ceiling lights" may be the Main Ceiling
+    # Lights of the room it was said in.
+    if any(
+        _words(name) in _words(longer) and _words(longer) != _words(name)
+        for other in devices
+        for longer in other.names
+    ):
+        return arguments
     if device.domain not in domains or set(_words(name).split()) <= _KINDS:
         return arguments
     rest = words.replace(_words(name), " ", 1).split()

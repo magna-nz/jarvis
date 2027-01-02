@@ -294,6 +294,21 @@ def test_the_longest_name_that_was_said_is_the_one_used(names):
     }
 
 
+def test_a_name_that_is_part_of_a_longer_name_is_not_gone_by():
+    house = [device("Ceiling Lights", "Kitchen"), device("Main Ceiling Lights", "Bedroom")]
+    said = "Turn on the ceiling lights."
+    assert named_in_words(house, IN_BEDROOM, said, room="Bedroom") is IN_BEDROOM
+
+
+@pytest.mark.parametrize(
+    "said",
+    ["I like the ceiling lights on", "We have the ceiling lights on",
+     "Turn on the ceiling lights at 7"],
+)  # fmt: skip
+def test_words_that_are_not_asking_for_it_now_change_nothing(said):
+    assert named_in_words(HOUSE, IN_BEDROOM, said, room="Bedroom") is IN_BEDROOM
+
+
 def test_an_area_sharing_a_word_with_a_device_does_not_hide_the_device():
     house = [*HOUSE, device("Nook Light", "Reading Nook")]
     assert named_in_words(house, IN_BEDROOM, "the reading lamp", room="Bedroom") == {
