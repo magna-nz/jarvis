@@ -116,6 +116,10 @@ class Failed(Exception):
     pass
 
 
+class Refused(Failed):
+    """Home Assistant answered and said no (HTTP 4xx): nothing was done."""
+
+
 class HomeAssistant:
     """The HTTP and websocket calls, with each one logged."""
 
@@ -148,7 +152,8 @@ class HomeAssistant:
                 if response.status == 404 and missing_ok:
                     return None
                 if response.status >= 400:
-                    raise Failed(f"{method} {path} returned HTTP {response.status}: {text[:300]}")
+                    kind = Refused if response.status < 500 else Failed
+                    raise kind(f"{method} {path} returned HTTP {response.status}: {text[:300]}")
                 if "json" in response.headers.get("Content-Type", ""):
                     return await response.json()
                 return text
@@ -424,7 +429,7 @@ class Record:
             self.making = making
         except FileNotFoundError:
             self.found = False
-        except (OSError, ValueError, KeyError, TypeError) as problem:
+        except (OSError, ValueError, KeyError, TypeError, RecursionError) as problem:
             self.readable = False
             log(f"the record of agents this script made ({self.path}) cannot be read: {problem}")
             log("no agent is treated as made by this script; none will be removed")
@@ -474,6 +479,14 @@ async def ensure_ollama(ha):
     # down which. If exactly one unrecorded agent has that name it is the
     # one; the note is cleared either way, so it can never claim a later one.
     pending = record.making.pop(entry["entry_id"], None) if record.readable else None
+    if record.readable and record.making:
+        # A note about another Ollama cannot be settled from here, and one
+        # left to wait could claim an agent made by hand much later.
+        log("a note of an agent being made for another Ollama is dropped; that agent, if")
+        log("it was made, is left alone")
+        record.making.clear()
+        if not pending:
+            record.write()
     if pending:
         made = [
             s
@@ -547,15 +560,19 @@ async def ensure_ollama(ha):
             record.making[entry["entry_id"]] = agent_name
             record.write()
         log("agent settings: " + ", ".join(f"{k}={v!r}" for k, v in data.items() if k != "prompt"))
-        reply = await ha.request(
-            "POST", f"/api/config/config_entries/subentries/flow/{flow['flow_id']}", json=data
-        )
 
         def nothing_was_made():
             # Home Assistant said no, so no agent with this name is ours.
             if record.readable and record.making.pop(entry["entry_id"], None):
                 record.write()
 
+        try:
+            reply = await ha.request(
+                "POST", f"/api/config/config_entries/subentries/flow/{flow['flow_id']}", json=data
+            )
+        except Refused:
+            nothing_was_made()
+            raise
         if reply.get("type") != "create_entry":
             nothing_was_made()
             raise Failed(f"Could not add the conversation agent: {reply.get('errors')}")
