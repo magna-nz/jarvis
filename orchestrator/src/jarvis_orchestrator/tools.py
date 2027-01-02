@@ -269,7 +269,7 @@ def _allows_list(schema: dict[str, Any]) -> bool:
         return True
     return any(
         isinstance(option, dict) and option.get("type") == "array"
-        for option in schema.get("anyOf", [])
+        for option in (*schema.get("anyOf", []), *schema.get("oneOf", []))
     )
 
 
@@ -279,8 +279,11 @@ _KIND_WORDS = {"lamp": "light", "lamps": "light", "light": "light", "lights": "l
 
 
 def aim_at_devices(tool: Tool, arguments: dict[str, Any], room: str | None) -> dict[str, Any]:
-    """Puts right the one mistake a small model keeps making with a tool
+    """Puts right the mistakes a small model keeps making with a tool
     that finds devices by name, area and domain.
+
+    It also passes one domain as text where the tool takes a list; that is
+    made a list, whatever else is in the call.
 
     Asked for "the lamp", it passes the name "Lamp". No device is called
     that, so nothing is found. The person meant the lights where they are:
@@ -293,6 +296,12 @@ def aim_at_devices(tool: Tool, arguments: dict[str, Any], room: str | None) -> d
     """
     if not tool.finds_devices:
         return arguments
+    # One domain given as text where the tool takes a list of them: the
+    # server would turn the call away for its shape alone.
+    # (Empty text is no domain at all, and is left for what follows.)
+    given = arguments.get("domain")
+    if tool.domain_is_list and isinstance(given, str) and given.strip():
+        arguments = {**arguments, "domain": [given]}
     name = arguments.get("name")
     domain = _KIND_WORDS.get(name.strip().casefold()) if isinstance(name, str) else None
     if domain is None:

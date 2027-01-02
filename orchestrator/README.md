@@ -337,7 +337,9 @@ uv run jarvis ask --room Bedroom "turn off the light"
   and no room nothing is changed: a domain alone would be every light in the
   house.) And given a device by name, the model adds the room it is in: if
   the server answers with an error, the call is made once more without the
-  area. (Not after a timeout: the first call may still be running.)
+  area. (Not after a timeout: the first call may still be running.) One
+  `domain` passed as text where the tool takes a list is made a list: the
+  server would turn the call away for its shape alone.
   An area is never tried alone, so a device that does not exist switches
   nothing.
 - **A device whose name sounds like a room.** Asked for "the ceiling
@@ -432,6 +434,20 @@ args = ["run", "python", "tests/fake_tool_server.py"]
 ```
 
 Then ask it to "turn on the lamp" with a `room`, or "what is today's password".
+
+## Choosing the model
+
+[evals/](evals/README.md) holds sixty real requests and a runner that puts
+them to any model through a real orchestrator, judging each answer by what
+happened to the house and the reminders. [evals/RESULTS.md](evals/RESULTS.md)
+is the table it writes.
+
+```bash
+uv run python -m evals.run --model qwen3:8b --runs 3
+```
+
+Run it before changing `LLM_MODEL`, and after a change to the prompt that is
+meant to help every model.
 
 ## Tests
 

@@ -59,6 +59,7 @@ uv run jarvis-orchestrator      # run it on port 8700; needs Ollama
 uv run jarvis ask "what time is it?"   # ask the running orchestrator from a terminal
 uv run pytest                   # unit and integration tests; needs nothing else
 uv run pytest -m live           # the same service against the real LLM; needs Ollama
+uv run python -m evals.run --model qwen3:8b   # sixty real requests against a model; needs Ollama
 uv run ruff check . && uv run ruff format --check .
 ```
 
@@ -78,6 +79,8 @@ uv run ruff check . && uv run ruff format --check .
   for tests and for trying tool calling by hand.
 - A change to the prompt is measured, not guessed: run the affected live test
   many times before and after.
+- The model is chosen from `orchestrator/evals`: run it against a candidate
+  before changing `LLM_MODEL`, and commit the result file it writes.
 
 ### Home Assistant agent
 

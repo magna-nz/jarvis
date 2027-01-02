@@ -47,6 +47,7 @@ brain that runs the LLM and its tools) and the **tool servers** it calls.
 | Brain | Own orchestrator service | This is the part worth owning: prompts, tools, memory, behaviour |
 | Tools | MCP servers | A standard contract; Home Assistant already ships an MCP server |
 | LLM serving | Ollama, behind an OpenAI-compatible endpoint | Runs on both the PC and the Mac; the orchestrator does not care which |
+| Model | `qwen3:8b`, with thinking off | Measured, not guessed: 93% of sixty real requests right at a median of 1.4 seconds, the fastest of the accurate ones. See [5.2](#52-orchestrator-to-llm) |
 | Server | PC with an RTX 3080 Ti (12 GB), on 24/7 | Fast enough for speech and an 8–12B model together |
 | Music | Music Assistant with Spotify, played through the puck's 3.5mm output | Audio the puck plays is audio it can cancel, so it still hears "stop" |
 
@@ -150,6 +151,51 @@ five for a one-sentence answer.
 The OpenAI-compatible chat completions API with tool calling, at a base URL
 from configuration. Ollama provides this on both the PC and the Mac. Nothing in
 the orchestrator may depend on Ollama-specific behaviour.
+
+**The model is `qwen3:8b` with thinking off.** It was chosen by putting the
+same sixty requests (devices, device state, reminders and plain questions)
+to each candidate three times through a real orchestrator, and judging each
+by what happened to the house and the reminders rather than by what the
+model said. `orchestrator/evals` holds the requests, the runner and every
+result.
+
+| Model | Thinking | Runs right | Requests always right | Median | 90% under |
+|---|---|---|---|---|---|
+| `gemma4:12b` | off | 97% | 58 of 60 | 2.3 s | 6.6 s |
+| `qwen3:8b` | low | 96% | 56 of 60 | 8.1 s | 21.3 s |
+| **`qwen3:8b`** | **off** | **93%** | **54 of 60** | **1.4 s** | **2.0 s** |
+| `qwen3:14b` | off | 91% | 53 of 60 | 2.5 s | 3.2 s |
+| `qwen3.5:4b` | low | 82% | 38 of 60 | 6.3 s | 13.2 s |
+| `qwen3.5:4b` | off | 70% | 30 of 60 | 1.5 s | 2.4 s |
+| `mistral-nemo:12b` | off | 61% | 22 of 60 | 1.5 s | 2.2 s |
+| `qwen3.5:9b` | low | 59% | 23 of 60 | 6.8 s | 16.9 s |
+| `qwen3.5:9b` | off | 31% | 12 of 60 | 0.6 s | 2.1 s |
+
+`gemma4:12b` is the more accurate: eight more runs right out of 180, and it
+got every reminder and every plain question right. `qwen3:8b` with thinking
+off is chosen all the same, for three reasons. It answers in a little over
+half the time, and the slowest tenth of its answers take two seconds where
+`gemma4:12b`'s take over six, which is most of the [latency target](#7-latency)
+before any speech. It is 5 GB where `gemma4:12b` is 8 GB, and the model has
+to share 12 GB with Whisper. And what it gets wrong can be put right outside
+the model, while a slow model stays slow. `gemma4:12b` is the one to move to
+if accuracy comes to matter more than a second: changing `LLM_MODEL` is the
+whole change. Thinking buys `qwen3:8b` three points for six times the wait.
+
+What the chosen model gets wrong every time: "in an hour and a half" (it
+makes no reminder, #88), "quarter to nine" (it sets 9:45, #89) and "how do I
+boil an egg" (it says it cannot help). Two times in three it answers seven
+times eight with a Chinese numeral. Asked for "the ceiling
+lights" from a room that has other lights, it and most of the others
+sometimes switch that room's instead (#90). `gemma4:12b`'s
+own fault is the worse kind: told "I think I left the kitchen lights on", it
+turned them off unasked two times in three.
+
+Three things to hold against the numbers. The prompt and the orchestrator's
+corrections were written while testing on `qwen3:8b`, which favours it. The
+times come from a Mac that was doing other work, so they compare the models
+with each other and say little about the PC. And three runs of sixty
+requests cannot separate models a few points apart.
 
 ### 5.3 Orchestrator to tools
 
@@ -419,7 +465,7 @@ Each phase ends with something that works and can be lived with.
 1. **Echo cancellation on the 3.5mm output.** Does the puck still hear the wake word with music playing loudly through an external speaker? Test with the first puck before buying more speakers.
 2. **Music Assistant targeting the puck.** Confirm the Voice PE works as a Music Assistant player, including ducking the music while Jarvis speaks.
 3. **Streaming replies.** Can a custom conversation agent stream partial text into Home Assistant's text-to-speech, or does the reply have to be complete first? This decides whether the latency target is reachable for long answers.
-4. **Which model.** It must fit in 12 GB beside Whisper and call tools reliably. Needs a small evaluation set of real requests rather than a guess.
+4. ~~**Which model.**~~ Decided: `qwen3:8b` with thinking off, from sixty real requests put to six models. See [5.2](#52-orchestrator-to-llm).
 5. ~~**Orchestrator language.**~~ Decided: Python, with FastAPI. The conversation agent must be Python anyway, and the MCP client library is best supported there.
 6. **Spotify access.** Premium is required for playback control, and Spotify's developer terms have tightened. Check what Music Assistant needs at the time.
 7. **PC operating system.** Windows with WSL2 or Linux changes how the GPU reaches the containers.
