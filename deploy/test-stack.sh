@@ -266,10 +266,24 @@ docker compose exec -T homeassistant sh -c "echo 'not json' >$record"
 expect_ok "configuring with a damaged record succeeds" configure "$model"
 has "it says the record cannot be read" "cannot be read"
 lacks "and removes nothing" "removed the earlier agent"
+has "not even after making a new agent" "the record could not be read at the start of this run; no agent is removed"
 has "the first model's agent is made and recorded afresh" "adding conversation agent 'Jarvis ($model)'"
 docker compose exec -T homeassistant grep -q ollama_agents "$record" && ok "the record is readable again" \
   || die "the record was not rewritten"
 # From here on 'Jarvis ($alias_model)' is an agent setup did not make.
+sum_before=$(docker compose exec -T homeassistant cksum "$record")
+expect_ok "configuring again with nothing changed succeeds" configure "$model"
+[ "$(docker compose exec -T homeassistant cksum "$record")" = "$sum_before" ] \
+  && ok "the record is not touched by a run that changes nothing" || die "the record changed"
+lacks "and nothing is removed" "removed the earlier agent"
+# A run that stopped between making an agent and writing it down: the record
+# says one was being made, and the agent with that name is taken as setup's own.
+entry=$(docker compose exec -T homeassistant python3 -c "import json; print(next(iter(json.load(open('$record'))['ollama_agents'])))")
+docker compose exec -T homeassistant sh -c "echo '{\"ollama_agents\": {}, \"making\": {\"$entry\": \"Jarvis ($model)\"}}' >$record"
+expect_ok "configuring after an unfinished run succeeds" configure "$model"
+has "the agent it was making is taken as its own" "was made by an earlier run that did not finish"
+docker compose exec -T homeassistant grep -q '"making": {}' "$record" && ok "and the note of it is cleared" \
+  || die "the record still says an agent is being made"
 
 step "Run again after Home Assistant restarts"
 docker compose restart homeassistant >/dev/null 2>&1
