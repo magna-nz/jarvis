@@ -239,21 +239,14 @@ _AROUND = frozenset(
         "now",
         "for",
         "me",
-        "go",
-        "ahead",
-        "and",
         "just",
         "a",
         "bit",
         "little",
         "is",
         "are",
-        "it",
-        "them",
         "at",
         "percent",
-        "back",
-        "again",
         "i",
         "want",
         "need",
@@ -291,11 +284,12 @@ def named_in_words(
 
     Only when there is one thing it can be. The call names no device, says
     which kind, and gives no area or the room the request came from. What
-    was said holds the whole name of exactly one device of that kind, and
+    was said holds the whole name of exactly one device, of that kind, and
     nothing else but the words of asking for it: any other word may name
     another thing, a place, or what to leave alone, and the call is left as
-    it came. A name made only of words for a kind ("Lamp") does not count.
-    The call then names that device and no area: it may be in another room.
+    it came. So is one that names a place, and a name made only of words
+    for a kind ("Lamp") is not a name to go by. The call then names that
+    device and no area: it may be in another room.
     """
     if not devices or not isinstance(arguments, dict) or not isinstance(said, str):
         return arguments
@@ -311,26 +305,34 @@ def named_in_words(
     domains = [given] if isinstance(given, str) else given
     if not domains or not isinstance(domains, list):
         return arguments
-    if not all(isinstance(domain, str) for domain in domains):
+    if not all(isinstance(domain, str) and domain.strip() for domain in domains):
         return arguments
     if len(said) > _MAX_SAID:
         return arguments
     words = _words(said)
+    # A place was said: the call may be for that place, whatever is named.
+    places = {area for device in devices for area in device.areas}
+    if isinstance(room, str):
+        places.add(room)
+    if any(_words(place).strip() and _words(place) in words for place in places):
+        return arguments
     found: list[tuple[Device, str]] = []
     for device in devices:
-        for name in device.names:
-            folded = _words(name)
-            if folded in words and not set(folded.split()) <= _KINDS:
-                found.append((device, name))
-                break
+        # By the longest of its names that was said.
+        fits = sorted((n for n in device.names if _words(n) in words), key=len, reverse=True)
+        if fits:
+            found.append((device, fits[0]))
     # One device of any kind: a second name is a second thing asked for.
-    if len(found) != 1 or found[0][0].domain not in domains:
+    if len(found) != 1:
         return arguments
-    rest = words.replace(_words(found[0][1]), " ", 1).split()
+    device, name = found[0]
+    if device.domain not in domains or set(_words(name).split()) <= _KINDS:
+        return arguments
+    rest = words.replace(_words(name), " ", 1).split()
     if not all(word in _AROUND or word.isdigit() for word in rest):
         return arguments
     named = {key: value for key, value in arguments.items() if key != "area"}
-    named["name"] = found[0][1]
+    named["name"] = name
     return named
 
 

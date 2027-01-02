@@ -208,7 +208,6 @@ CEILING = {"name": "Ceiling Lights", "domain": ["light"]}
         ("Put the ceiling lights on.", IN_BEDROOM, CEILING),
         ("put the CEILING   lights on", IN_BEDROOM, CEILING),
         ("Turn on the ceiling-lights, please!", IN_BEDROOM, CEILING),
-        ("Go ahead and turn off the ceiling lights", IN_BEDROOM, CEILING),
         ("Hey Jarvis, could you switch the ceiling lights off for me?", IN_BEDROOM, CEILING),
         ("Set the ceiling lights to 40 percent", IN_BEDROOM, CEILING),
         ("Are the ceiling lights on?", IN_BEDROOM, CEILING),
@@ -244,6 +243,14 @@ CEILING = {"name": "Ceiling Lights", "domain": ["light"]}
         ("Turn off the kitchen ceiling lights.", IN_BEDROOM, None),
         ("Are any lights on besides the ceiling lights?", IN_BEDROOM, None),
         ("Don't turn off the ceiling lights.", IN_BEDROOM, None),
+        ("Turn them off and turn on the ceiling lights.", IN_BEDROOM, None),
+        ("Turn the ceiling lights back on.", IN_BEDROOM, None),
+        # A place was said, though a device is named after it.
+        ("Turn off the galley lamp.", IN_BEDROOM, None),
+        ("Turn off the bedroom ceiling lights.", IN_BEDROOM, None),
+        # No kind was really given.
+        ("ceiling lights", {"area": "Bedroom", "domain": ""}, None),
+        ("ceiling lights", {"area": "Bedroom", "domain": [""]}, None),
         ("ceiling lights " + "please " * 40, IN_BEDROOM, None),
         # The call is for somewhere other than where the person is.
         ("Turn off the ceiling lights.", {"area": "Kitchen", "domain": ["light"]}, None),
@@ -271,6 +278,20 @@ def test_a_device_named_in_what_was_said_is_the_one_called(said, arguments, expe
 def test_an_area_in_the_call_counts_only_as_the_room_the_request_came_from():
     assert named_in_words(HOUSE, IN_BEDROOM, "ceiling lights off") is IN_BEDROOM
     assert named_in_words(HOUSE, IN_BEDROOM, "ceiling lights off", room="Kitchen") is IN_BEDROOM
+
+
+def test_a_device_that_answers_to_a_kind_is_still_a_second_device():
+    house = [device("Desk Lamp", "Study"), device("Floor Light, Lamp", "Hall")]
+    assert named_in_words(house, IN_BEDROOM, "the desk lamp", room="Bedroom") is IN_BEDROOM
+
+
+@pytest.mark.parametrize("names", ["Desk, Desk Lamp", "Desk Lamp, Desk"])
+def test_the_longest_name_that_was_said_is_the_one_used(names):
+    house = [device(names, "Study")]
+    assert named_in_words(house, IN_BEDROOM, "turn off the desk lamp", room="Bedroom") == {
+        "name": "Desk Lamp",
+        "domain": ["light"],
+    }
 
 
 def test_an_area_sharing_a_word_with_a_device_does_not_hide_the_device():
