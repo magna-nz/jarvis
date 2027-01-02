@@ -32,7 +32,8 @@ _HALVES_OF_DAY = {"am": "am", "a m": "am", "pm": "pm", "p m": "pm"}
 _SAYS_WHICH_HALF = re.compile(
     r"(?<![a-z])([ap]\.? ?m|morning|afternoon|evening|night|tonight)(?![a-z])"
 )
-_TWELVE = re.compile(r"(?<!\d)12(?!\d)|twelve")
+# Twelve as the hour, not as the minutes of "7:12".
+_TWELVE = re.compile(r"(?:^|\b(?:past|to|at) )(?:12(?:[:. ]?\d\d)?|twelve)\b")
 
 CREATE = """\
 Set a reminder: Jarvis will say it aloud at the time. Use for "remind me ...".
@@ -112,11 +113,18 @@ def build_server(
             said_already = _SAYS_WHICH_HALF.search(f"{time} {day}".lower())
             # Twelve at night is left to the time's own rules: the word
             # added here would make it noon.
-            if not said_already and not (part == "night" and _TWELVE.search(time.lower())):
+            twelve = _TWELVE.search(" ".join(time.lower().split()))
+            if not said_already and not (part == "night" and twelve):
                 if part in _HALVES_OF_DAY:
-                    time = f"{time} {_HALVES_OF_DAY[part]}"
+                    with_it = f"{time} {_HALVES_OF_DAY[part]}"
                 else:
-                    time = f"{time} {'at night' if part == 'night' else 'in the ' + part}"
+                    with_it = f"{time} {'at night' if part == 'night' else 'in the ' + part}"
+                try:
+                    resolve(now(), time_said=with_it, day_said=day)
+                    time = with_it
+                except WhenError:
+                    # "18:30" with "am": the time says enough by itself.
+                    pass
             from_now = ""
         try:
             # Nothing, or the nought a model sends for "not this": a time of day.
@@ -127,7 +135,9 @@ def build_server(
                     # Measured: now and then the model puts "1 hour and a half"
                     # where the time of day goes. With no day, and only if it
                     # is plainly a length of time, it is taken as one.
-                    if day.strip() or not time.strip():
+                    # Not "18.30 hours": figures with a point or a colon
+                    # are a time of day that could not be read.
+                    if day.strip() or not time.strip() or re.search(r"\d[.:]\d", time):
                         raise
                     try:
                         minutes = minutes_said(time)

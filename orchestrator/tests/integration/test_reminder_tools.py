@@ -126,6 +126,11 @@ async def test_a_time_of_day_sent_with_a_length_of_time_is_not_used(tools, servi
         ({"time": "7", "day": "tomorrow", "from_now": "a.m."}, 7, 0),
         ({"time": "7", "day": "tomorrow", "from_now": "pm"}, 19, 0),
         ({"time": "8 p. m.", "day": "tomorrow", "from_now": "morning"}, 20, 0),
+        # Twelve in the minutes is not twelve o'clock.
+        ({"time": "7:12", "day": "tomorrow", "from_now": "night"}, 19, 12),
+        # The time says enough: the stray word is not allowed to spoil it.
+        ({"time": "18:30", "day": "tomorrow", "from_now": "am"}, 18, 30),
+        ({"time": "noon", "day": "tomorrow", "from_now": "am"}, 12, 0),
         ({"time": "quarter to nine", "day": "tomorrow", "from_now": "in the evening"}, 20, 45),
         ({"time": "8", "day": "tomorrow", "from_now": "night"}, 20, 0),
         # The time or the day already says which half: the stray word adds nothing.
@@ -461,6 +466,7 @@ async def test_a_length_of_time_where_the_time_of_day_goes_is_still_one(tools, s
     [
         {"time": "1 hour and a half", "day": "tomorrow"},
         {"time": "90"},
+        {"time": "18.30 hours"},
         {"time": "whenever"},
     ],
 )
@@ -468,3 +474,12 @@ async def test_but_only_when_it_is_plainly_one(tools, service, arguments):
     text, failed = await call(tools, "create", text="check the washing", **arguments)
     assert failed, text
     assert reminders(service) == []
+
+
+async def test_half_past_twelve_at_night_is_left_to_the_times_own_rules(tools, service):
+    await call(tools, "create", text="x", time="1230", day="tomorrow", from_now="night")
+    (made,) = reminders(service)
+    await call(tools, "cancel", about="all")
+    await call(tools, "create", text="x", time="1230", day="tomorrow")
+    (same,) = reminders(service)
+    assert made["due"] == same["due"]

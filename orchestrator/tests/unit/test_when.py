@@ -177,6 +177,10 @@ def test_nothing_but_a_when_error_is_ever_raised():
         ("1 hour 30 minutes", 90),
         ("1h30m", 90),
         ("2h", 120),
+        ("1hr30min", 90),
+        ("1hour30minutes", 90),
+        ("2.05 hours", 123),
+        ("4.1 hours", 246),
         ("one hour thirty minutes", 90),
         ("an hour twenty minutes", 80),
         ("half an hour and ten minutes", 40),
@@ -196,7 +200,8 @@ def test_a_length_of_time_as_it_is_said(said, minutes):
 
 @pytest.mark.parametrize(
     "said",
-    ["a.m.", "a m", "p.m.", "am", "-20 minutes", "1 hour -30 minutes", "0700 hours",
+    ["1h-30m", "1 hour,-30 minutes", "-five minutes", "a.m.", "a m", "p.m.", "am",
+     "-20 minutes", "1 hour -30 minutes", "0700 hours",
      "1830 hours", "a minute and a half", "two and a half minutes",
      "three quarters of a minute", "m", "h", "an h", "morning", "zero minutes",
      "", "6", "90", "ten", "soon", "thirty seconds", "twenty minutes and an hour", "2 hours 15",

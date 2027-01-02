@@ -103,18 +103,21 @@ def minutes_said(said: object) -> int:
         raise _not_a_length()
     text = said.lower()
     # A minus sign is not a hyphen: "-20 minutes" is not twenty minutes.
-    if re.search(r"(^|\s)[-\u2212]\s*\d", text):
+    if re.search(r"[-\u2212]\s*\d|(^|[^a-z0-9])[-\u2212]", text):
         raise _not_a_length()
     text = re.sub(r"[,]|\.(?!\d)", " ", text.replace("-", " "))
     # "2h", "1h30m": a letter for the unit only straight after a figure.
     text = re.sub(r"(\d) ?h(?![a-z])", r"\1 hours ", text)
     text = re.sub(r"(\d) ?m(?![a-z])", r"\1 minutes ", text)
     text = re.sub(r"(\d)([a-z])", r"\1 \2", text)
+    text = re.sub(r"([a-z])(\d)", r"\1 \2", text)
     text = " ".join(text.split())
     text = re.sub(r"^in ", "", text)
     text = re.sub(r" (from now|time|later)$", "", text)
     text = re.sub(r"^(about|around|roughly) ", "", text)
     total = _length(text)
+    # 2.05 hours is 123 minutes, whatever floating point makes of it.
+    total = None if total is None else round(total, 6)
     if total is None or total != round(total):
         raise _not_a_length()
     if not 1 <= total <= MAX_MINUTES:
