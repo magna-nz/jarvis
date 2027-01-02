@@ -21,26 +21,35 @@ from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
 from .reminders import clock_time
-from .when import WhenError, minutes_from_now, resolve
+from .when import WhenError, minutes_said, resolve
 
 DEFAULT_URL = "http://127.0.0.1:8700"
 # Missed reminders are mentioned when listing for this long.
 _MENTION_MISSED_SECONDS = 3 * 24 * 3600.0
 _LIST_AT_MOST = 10
+_PARTS_OF_DAY = ("morning", "afternoon", "evening", "night")
+_HALVES_OF_DAY = {"am": "am", "a m": "am", "pm": "pm", "p m": "pm"}
+_SAYS_WHICH_HALF = re.compile(
+    r"(?<![a-z])([ap]\.? ?m|morning|afternoon|evening|night|tonight)(?![a-z])"
+)
+_MAYBE_A_CLOCK = re.compile(r"\d[.:]\d|\d ?h(?![a-z])|\d\d ?(hours|hrs|hr)\b")
+# Twelve as the hour, not as the minutes of "7:12".
+_TWELVE = re.compile(r"(?:^|\b(?:past|to|at) )(?:12(?:[:. ]?\d\d)?|twelve)\b")
 
 CREATE = """\
 Set a reminder: Jarvis will say it aloud at the time. Use for "remind me ...".
-Never make up a time. If the person did not say when, call this with text only and \
-leave time, day and in_minutes out: you will be told what to ask them.
+Never make up a time. If the person did not say when, call this with text only: you \
+will be told what to ask them.
 text: what to be reminded of, in the person's words, without the time: "ring Mum".
 Give the time exactly as the person said it. Do not convert it or work anything out.
-time: the time of day as said: "6", "6:30", "half past six", "6pm", "18:30", "noon". \
-Add "am" or "pm" only if the person said morning, afternoon, evening, night, am or pm: \
-for "at six" pass "6", never "6am" or "6pm". The right one is chosen for you.
+time: the time of day as said: "6", "6:30", "half past six", "quarter to nine", "6pm", \
+"18:30", "noon". Add "am" or "pm" only if the person said morning, afternoon, evening, \
+night, am or pm: for "at six" pass "6", never "6am" or "6pm".
 day: only if the person named a day: "today", "tonight", "tomorrow", "Friday", or a \
-date like "2027-01-31". Leave it out otherwise.
-in_minutes: only for "in 20 minutes" or "in two hours": the number of minutes from \
-now. Leave time and day out when you use it."""
+date like "2027-01-31".
+from_now: only for "in ...": how long from now, in the person's words: "20 minutes", \
+"two hours", "an hour and a half". Never a number you worked out. Leave time and day \
+out when you use it."""
 LIST = "List the reminders that are waiting, and any that were missed recently."
 CANCEL = """\
 Cancel a reminder that is waiting. about: a few words of what it is for, as the \
@@ -90,17 +99,72 @@ def build_server(
         text: str,
         time: str = "",
         day: str = "",
-        # Strict: "true" is not one minute.
-        in_minutes: Annotated[int, Field(strict=True)] = 0,
+        # A length of time as said, or a number of minutes. Strict: "true"
+        # is not one minute.
+        from_now: str | Annotated[int, Field(strict=True)] = "",
         room: str = "",
     ) -> str:
+        # Measured: for "quarter to nine tomorrow morning" a small model
+        # puts "morning" here, beside the time and the day. It says which
+        # half of the day, so it is read with the time.
+        part = from_now.strip().lower() if isinstance(from_now, str) else ""
+        part = " ".join(part.replace(".", " ").split())
+        part = part.removeprefix("in the ").removeprefix("at ")
+        if time.strip() and (part in _PARTS_OF_DAY or part in _HALVES_OF_DAY):
+            said_already = _SAYS_WHICH_HALF.search(f"{time} {day}".lower())
+            # Twelve at night is left to the time's own rules: the word
+            # added here would make it noon.
+            twelve = _TWELVE.search(" ".join(time.lower().split()))
+            if not said_already and not (part == "night" and twelve):
+                if part in _HALVES_OF_DAY:
+                    with_it = f"{time} {_HALVES_OF_DAY[part]}"
+                else:
+                    with_it = f"{time} {'at night' if part == 'night' else 'in the ' + part}"
+                try:
+                    resolve(now(), time_said=with_it, day_said=day)
+                    time = with_it
+                except WhenError as error:
+                    # "18:30" with "am": the time says enough by itself. But
+                    # a time that has gone by is said, not quietly moved.
+                    if "passed" in str(error):
+                        raise ToolError(str(error)) from None
+            from_now = ""
         try:
-            moment = resolve(now(), time_said=time, day_said=day, in_minutes=in_minutes)
-            if in_minutes:
-                # So long from this instant, whatever the clock does meanwhile.
-                due = now().astimezone() + timedelta(minutes=minutes_from_now(in_minutes))
+            # Nothing, or the nought a model sends for "not this": a time of day.
+            if from_now == 0 or (isinstance(from_now, str) and not from_now.strip()):
+                try:
+                    due = resolve(now(), time_said=time, day_said=day).astimezone()
+                except WhenError:
+                    # Measured: now and then the model puts "1 hour and a half"
+                    # where the time of day goes. With no day, and only if it
+                    # is plainly a length of time, it is taken as one.
+                    # Not "18.30 hours": figures with a point or a colon
+                    # are a time of day that could not be read, and so may
+                    # "18 hours" or "6h" be.
+                    if day.strip() or not time.strip() or _MAYBE_A_CLOCK.search(time.lower()):
+                        raise
+                    try:
+                        minutes = minutes_said(time)
+                    except WhenError:
+                        minutes = None
+                    if minutes is None:
+                        raise
+                    due = now().astimezone() + timedelta(minutes=minutes)
+            elif isinstance(from_now, int) and (time.strip() or day.strip()):
+                # A bare number beside a time of day is as likely the hour
+                # said twice as a number of minutes.
+                raise WhenError("Give either a time or a length of time from now, not both.")
             else:
-                due = moment.astimezone()
+                # So long from this instant, whatever the clock does meanwhile.
+                # A time of day sent with it is not used: measured, a small
+                # model adds one it worked out itself, and gets it wrong.
+                minutes = minutes_said(from_now)
+                if minutes >= 24 * 60 and (time.strip() or day.strip()):
+                    # "In three days at nine": the nine must not be lost.
+                    raise WhenError(
+                        "Give either a day and a time, or a length of time from now, not both."
+                    )
+                due = now().astimezone() + timedelta(minutes=minutes)
         except WhenError as error:
             raise ToolError(str(error)) from None
         body = {"text": _what(text), "due": due.isoformat()}

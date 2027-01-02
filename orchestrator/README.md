@@ -148,7 +148,7 @@ wrong one is heard.
 | "tomorrow at six", another day with no am or pm | The one in waking hours: one to six is the afternoon, seven to eleven the morning |
 | "tonight at nine" | This evening |
 | "on Friday at ten" | The next Friday; today's name means today |
-| "in twenty minutes", "in two hours" | That long from now |
+| "in twenty minutes", "in two hours", "in an hour and a half" | That long from now. The words are passed as said and the tool counts the minutes; a time of day sent with them is not used |
 | "tomorrow", a day with no time | 9 AM that day |
 | no time at all | No reminder: Jarvis asks when |
 

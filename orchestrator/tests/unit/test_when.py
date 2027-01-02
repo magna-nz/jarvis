@@ -4,7 +4,7 @@ from datetime import datetime
 
 import pytest
 
-from jarvis_orchestrator.when import WhenError, resolve
+from jarvis_orchestrator.when import WhenError, minutes_said, resolve
 
 # Monday 4 January 2027.
 TWO_PM = datetime(2027, 1, 4, 14, 0)
@@ -158,3 +158,67 @@ def test_nothing_but_a_when_error_is_ever_raised():
 
     with pytest.raises(WhenError):
         resolve(real(9999, 12, 31, 23, 0), time_said="10")
+
+
+@pytest.mark.parametrize(
+    ("said", "minutes"),
+    [
+        ("an hour and a half", 90),
+        ("20 minutes", 20),
+        ("twenty minutes", 20),
+        ("two hours", 120),
+        ("an hour", 60),
+        ("half an hour", 30),
+        ("a quarter of an hour", 15),
+        ("three quarters of an hour", 45),
+        ("two and a half hours", 150),
+        ("one and a half hours", 90),
+        ("an hour and twenty minutes", 80),
+        ("1 hour 30 minutes", 90),
+        ("1h30m", 90),
+        ("2h", 120),
+        ("1hr30min", 90),
+        ("1hour30minutes", 90),
+        ("2.5 hours", 150),
+        ("0.75 hours", 45),
+        ("one hour thirty minutes", 90),
+        ("an hour twenty minutes", 80),
+        ("half an hour and ten minutes", 40),
+        ("1.5 hours", 90),
+        ("45 mins", 45),
+        ("forty-five minutes", 45),
+        ("a couple of hours", 120),
+        ("a day", 1440),
+        ("two weeks", 20160),
+        ("In about ten minutes from now.", 10),
+        (20, 20),
+    ],
+)
+def test_a_length_of_time_as_it_is_said(said, minutes):
+    assert minutes_said(said) == minutes
+
+
+@pytest.mark.parametrize(
+    "said",
+    ["1.30 hours", "2.30 hours", "2.05 hours", "1h-30m", "1 hour,-30 minutes",
+     "-five minutes", "a.m.", "a m", "p.m.", "am",
+     "-20 minutes", "1 hour -30 minutes", "0700 hours",
+     "1830 hours", "a minute and a half", "two and a half minutes",
+     "three quarters of a minute", "m", "h", "an h", "morning", "zero minutes",
+     "", "6", "90", "ten", "soon", "thirty seconds", "twenty minutes and an hour", "2 hours 15",
+     "an hour and an hour", "six o'clock", "half past six", "0 minutes", "x" * 61, 0, -5, True,
+     10**9, None, 1.5, ["20 minutes"], "9" * 5 + " weeks"],
+)  # fmt: skip
+def test_what_is_not_a_length_of_time(said):
+    with pytest.raises(WhenError):
+        minutes_said(said)
+
+
+def test_each_refusal_is_its_own():
+    # One shared exception would gather the traceback of every call.
+    errors = []
+    for _ in range(2):
+        with pytest.raises(WhenError) as caught:
+            minutes_said("soon")
+        errors.append(caught.value)
+    assert errors[0] is not errors[1]
