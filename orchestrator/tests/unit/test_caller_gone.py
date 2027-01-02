@@ -293,6 +293,56 @@ async def test_a_request_the_service_cancels_takes_its_turn_with_it(service, cap
     assert turn_lines(caplog)[0]["cancelled_by"] == "service" and warnings(caplog) == []
 
 
+async def test_a_turn_something_else_cancels_is_not_answered_as_a_caller_leaving(
+    service, monkeypatch
+):
+    """The turn is stopped from outside, and the caller leaves before the
+    request sees it: the cancellation is passed on, not made a 499."""
+    app, llm = service
+    llm.gate = asyncio.Event()
+    turns = []
+    real = asyncio.Task
+
+    def remembering(coro, **options):
+        task = real(coro, **options)
+        turns.append(task)
+        return task
+
+    monkeypatch.setattr(asyncio, "Task", remembering)
+    connection = Connection(app, {"text": "one"})
+    request = connection.start()
+    await asyncio.sleep(0.02)
+    turns[-1].cancel()
+    connection.leave.set()
+    (ended,) = await asyncio.gather(request, return_exceptions=True)
+    assert isinstance(ended, asyncio.CancelledError) and connection.status is None
+
+
+async def test_a_request_cancelled_while_it_tidies_up_is_still_cancelled():
+    from jarvis_orchestrator.app import _ended
+
+    release = asyncio.Event()
+
+    async def slow_to_stop():
+        try:
+            await asyncio.sleep(10)
+        except asyncio.CancelledError:
+            await release.wait()
+            raise
+
+    task = asyncio.create_task(slow_to_stop())
+    await asyncio.sleep(0)
+    task.cancel()
+    waiting = asyncio.create_task(_ended(task))
+    await asyncio.sleep(0.01)
+    waiting.cancel()
+    await asyncio.sleep(0.01)
+    assert not waiting.done()  # it still sees the task to its end
+    release.set()
+    (ended,) = await asyncio.gather(waiting, return_exceptions=True)
+    assert isinstance(ended, asyncio.CancelledError) and task.done()
+
+
 async def test_a_connection_that_cannot_be_watched_is_a_caller_still_waiting(service):
     app, llm = service
     llm.replies[:] = ["hello"]

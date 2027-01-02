@@ -326,25 +326,30 @@ def create_app(
             while len(pucks) > _MAX_ROOMS:
                 pucks.pop(next(iter(pucks)))
         gone = asyncio.Event()
-        # Started at once, as when it was called directly: a turn takes its
-        # place in the conversations in the order the requests came.
-        turn = asyncio.Task(
-            orchestrator.converse(
-                body.text, session_id=body.session_id, room=body.room, caller_gone=gone.is_set
-            ),
-            loop=asyncio.get_running_loop(),
-            eager_start=True,
-        )
         watch = asyncio.create_task(_watch_for_leaving(request, gone))
+        turn: asyncio.Task[Any] | None = None
+        # Whether it was this handler that stopped the turn, for the caller.
+        stopped_for_caller = False
         try:
+            # Started at once, as when it was called directly: a turn takes
+            # its place in the conversations in the order the requests came.
+            turn = asyncio.Task(
+                orchestrator.converse(
+                    body.text, session_id=body.session_id, room=body.room, caller_gone=gone.is_set
+                ),
+                loop=asyncio.get_running_loop(),
+                eager_start=True,
+            )
             await asyncio.wait({turn, watch}, return_when=asyncio.FIRST_COMPLETED)
             if gone.is_set() and not turn.done():
                 # Nobody is waiting for the answer: it would be saved in the
                 # conversation without ever having been heard (issue #79).
+                stopped_for_caller = True
                 turn.cancel()
             await asyncio.wait({turn})
             if turn.cancelled():
-                if not gone.is_set():
+                if not stopped_for_caller:
+                    # Something else stopped it: that is passed on.
                     raise asyncio.CancelledError
                 return _error(499, "caller_gone", "the caller stopped waiting")
             if gone.is_set() and turn.exception() is None:
@@ -358,8 +363,10 @@ def create_app(
             # The service is stopping, or this request was cancelled. The
             # turn is seen to its end before this returns: it holds the
             # conversation until then.
-            turn.cancel()
-            await _ended(turn)
+            if turn is not None:
+                turn.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await _ended(turn)
             raise
         finally:
             watch.cancel()
@@ -497,15 +504,20 @@ async def _watch_for_leaving(request: Request, gone: asyncio.Event) -> None:
 
 async def _ended(task: "asyncio.Task[Any]") -> None:
     """Waits for a task that has been told to stop, and takes whatever it
-    ended with, so that nothing is left running or unheard."""
+    ended with, so that nothing is left running or unheard. Cancelled while
+    it waits, it still waits, then raises the cancellation."""
+    cancelled = False
     while not task.done():
         try:
             await asyncio.wait({task})
         except asyncio.CancelledError:
-            # Cancelled again while waiting: it is still seen to its end.
-            continue
+            # Cancelled while waiting: it is still seen to its end, and the
+            # cancellation is passed on afterwards.
+            cancelled = True
     if not task.cancelled():
         task.exception()
+    if cancelled:
+        raise asyncio.CancelledError
 
 
 def _error(status: int, code: str, message: str) -> JSONResponse:

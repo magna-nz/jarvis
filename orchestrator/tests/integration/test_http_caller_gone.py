@@ -79,8 +79,7 @@ def test_a_caller_that_waits_is_answered(stack):
     assert answer.status_code == 200 and answer.json()["reply"] == "Answer 1 to: one"
 
 
-def test_no_more_is_asked_of_the_llm_and_the_conversation_is_free_at_once(stack):
-    """The turn would have gone on to a second call to the LLM."""
+def test_the_conversation_is_free_at_once_and_the_llm_call_is_dropped(stack):
     fake, url = stack
     fake.behaviour, fake.delay = "slow", 1.0
     with pytest.raises(httpx.ReadTimeout):
