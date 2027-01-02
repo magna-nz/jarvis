@@ -470,6 +470,25 @@ async def ensure_ollama(ha):
     record = Record()
     ours = record.agents.setdefault(entry["entry_id"], [])
     subentries = await ha.command("config_entries/subentries/list", entry_id=entry["entry_id"])
+    # An earlier run said it was making an agent and stopped before writing
+    # down which. If exactly one unrecorded agent has that name it is the
+    # one; the note is cleared either way, so it can never claim a later one.
+    pending = record.making.pop(entry["entry_id"], None) if record.readable else None
+    if pending:
+        made = [
+            s
+            for s in subentries
+            if s["subentry_type"] == "conversation"
+            and s["title"] == pending
+            and s["subentry_id"] not in ours
+        ]
+        if len(made) == 1:
+            log(f"conversation agent '{pending}' was made by an earlier run that did not finish")
+            ours.append(made[0]["subentry_id"])
+        elif made:
+            log(f"{len(made)} agents are named '{pending}'; which one an earlier run made")
+            log("cannot be told, so none is taken as made by this script")
+        record.write()
     named = [
         s for s in subentries if s["subentry_type"] == "conversation" and s["title"] == agent_name
     ]
@@ -492,12 +511,6 @@ async def ensure_ollama(ha):
         # model in use is taken as ours; any other is left alone for good.
         log(f"conversation agent '{agent_name}' already exists; noting it as made by this script")
         ours.append(subentry["subentry_id"])
-        record.write()
-    elif subentry and record.readable and record.making.get(entry["entry_id"]) == agent_name:
-        # An earlier run asked for it and stopped before writing it down.
-        log(f"conversation agent '{agent_name}' was made by an earlier run that did not finish")
-        ours.append(subentry["subentry_id"])
-        del record.making[entry["entry_id"]]
         record.write()
     elif subentry:
         log(f"conversation agent '{agent_name}' already exists; it was not made by this script")
@@ -537,25 +550,37 @@ async def ensure_ollama(ha):
         reply = await ha.request(
             "POST", f"/api/config/config_entries/subentries/flow/{flow['flow_id']}", json=data
         )
+
+        def nothing_was_made():
+            # Home Assistant said no, so no agent with this name is ours.
+            if record.readable and record.making.pop(entry["entry_id"], None):
+                record.write()
+
         if reply.get("type") != "create_entry":
+            nothing_was_made()
             raise Failed(f"Could not add the conversation agent: {reply.get('errors')}")
         subentries = await ha.command(
             "config_entries/subentries/list", entry_id=entry["entry_id"]
         )
         # The one that was not there before: nothing else with the name,
         # and nothing that is not a conversation agent, can be taken for it.
-        subentry = next(
-            (
-                s
-                for s in subentries
-                if s["subentry_id"] not in before
-                and s["subentry_type"] == "conversation"
-                and s["title"] == agent_name
-            ),
-            None,
-        )
-        if subentry is None:
+        new = [
+            s
+            for s in subentries
+            if s["subentry_id"] not in before
+            and s["subentry_type"] == "conversation"
+            and s["title"] == agent_name
+        ]
+        if not new:
             raise Failed(f"The agent '{agent_name}' was added but Home Assistant does not list it.")
+        if len(new) > 1:
+            # Someone made another of the same name at the same moment.
+            nothing_was_made()
+            raise Failed(
+                f"{len(new)} new agents are named '{agent_name}', and which one this script made "
+                "cannot be told. Remove the one you do not want and run setup again."
+            )
+        subentry = new[0]
         # Written down at once: an agent made and not recorded would be
         # left behind for ever. Over a record that could not be read, too:
         # it is replaced by one that can.

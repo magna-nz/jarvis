@@ -271,9 +271,10 @@ has "the first model's agent is made and recorded afresh" "adding conversation a
 docker compose exec -T homeassistant grep -q ollama_agents "$record" && ok "the record is readable again" \
   || die "the record was not rewritten"
 # From here on 'Jarvis ($alias_model)' is an agent setup did not make.
-sum_before=$(docker compose exec -T homeassistant cksum "$record")
+# The file itself, not only what is in it: a rewrite replaces the file.
+sum_before=$(docker compose exec -T homeassistant sh -c "cksum $record; ls -i $record")
 expect_ok "configuring again with nothing changed succeeds" configure "$model"
-[ "$(docker compose exec -T homeassistant cksum "$record")" = "$sum_before" ] \
+[ "$(docker compose exec -T homeassistant sh -c "cksum $record; ls -i $record")" = "$sum_before" ] \
   && ok "the record is not touched by a run that changes nothing" || die "the record changed"
 lacks "and nothing is removed" "removed the earlier agent"
 # A run that stopped between making an agent and writing it down: the record

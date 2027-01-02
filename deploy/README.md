@@ -138,6 +138,10 @@ left alone. If the record is deleted, the agent for the model in use is taken
 as setup's own again on the next run and any others are left; if it cannot be
 read, nothing is removed.
 
+Before asking Home Assistant for a new agent, setup notes its name in the
+record, so a run that stops between making the agent and writing it down is
+put right by the next one.
+
 ### The log
 
 Every line is printed with its time and appended to `deploy/setup.log`. Each
