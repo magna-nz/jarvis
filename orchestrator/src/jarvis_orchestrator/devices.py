@@ -17,6 +17,7 @@ and a read that fails leaves the last list in place.
 import asyncio
 import json
 import logging
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -173,6 +174,116 @@ def named_not_in(
     if len(found) != 1:
         return arguments
     named = {key: value for key, value in arguments.items() if key != "area"}
+    named["name"] = found[0][1]
+    return named
+
+
+# Words for a kind of thing, which by themselves name no one device.
+_KINDS = frozenset(
+    [
+        "lamp",
+        "lamps",
+        "light",
+        "lights",
+        "switch",
+        "switches",
+        "fan",
+        "fans",
+        "plug",
+        "plugs",
+        "socket",
+        "sockets",
+        "blind",
+        "blinds",
+        "cover",
+        "covers",
+        "lock",
+        "locks",
+        "the",
+        "a",
+        "an",
+        "my",
+        "our",
+    ]
+)
+# Said with any of these, a name may be what to leave alone, or one of many.
+_NOT_ONLY = frozenset(
+    [
+        "all",
+        "every",
+        "everything",
+        "each",
+        "both",
+        "except",
+        "but",
+        "not",
+        "apart",
+        "other",
+        "others",
+        "than",
+        "without",
+        "and",
+        "also",
+        "too",
+        "rest",
+        "else",
+        "either",
+        "neither",
+        "or",
+    ]
+)
+
+
+def _words(text: str) -> str:
+    """Folded, with anything that is not a letter or a figure made a space,
+    and a space at each end: so that one can be looked for in another by
+    whole words."""
+    return " " + " ".join(re.sub(r"[^\w]|_", " ", text.casefold()).split()) + " "
+
+
+def named_in_words(
+    devices: Sequence[Device], arguments: dict[str, Any], said: str | None
+) -> dict[str, Any]:
+    """Puts right a call for the things of a kind in an area, when the
+    person named one device: "put the ceiling lights on", said in the
+    bedroom, sent as the lights in the Bedroom.
+
+    Only when there is one thing it can be: the call names no device, it
+    says which kind, and what was said holds the whole name of exactly one
+    device of that kind. The name must have a word of its own: "Bedroom
+    Light" is an area and a kind, and "the bedroom light" is left to mean
+    what the model took it to mean. Said with "all", "except", "and" or the
+    like, nothing is changed. The call then names that device and no area:
+    it may be in another room.
+    """
+    if not devices or not isinstance(arguments, dict) or not isinstance(said, str):
+        return arguments
+    if arguments.get("name") not in (None, ""):
+        return arguments
+    given = arguments.get("domain")
+    domains = [given] if isinstance(given, str) else given
+    if not domains or not isinstance(domains, list):
+        return arguments
+    if not all(isinstance(domain, str) for domain in domains):
+        return arguments
+    words = _words(said[:2000])
+    if _NOT_ONLY & set(words.split()):
+        return arguments
+    plain = _KINDS | {
+        word for device in devices for area in device.areas for word in _words(area).split()
+    }
+    found: list[tuple[Device, str]] = []
+    for device in devices:
+        if device.domain not in domains:
+            continue
+        for name in device.names:
+            folded = _words(name)
+            if folded in words and not set(folded.split()) <= plain:
+                found.append((device, name))
+                break
+    if len(found) != 1:
+        return arguments
+    named = {key: value for key, value in arguments.items() if key not in ("area", "floor")}
     named["name"] = found[0][1]
     return named
 

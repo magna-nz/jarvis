@@ -148,3 +148,12 @@ def test_a_device_whose_name_sounds_like_a_room_is_found(jarvis, house):
     _, now = house
     reply = ask(jarvis, "Turn off the ceiling lights.")["reply"]
     assert now() == ALL_ON | {"Ceiling Lights": "off"}, reply
+
+
+def test_a_named_device_is_found_from_a_room_with_lights_of_its_own(jarvis, house):
+    """From the bedroom the model asks for the lights in the Bedroom about
+    half the time; the orchestrator calls the device that was named
+    (issue #90)."""
+    _, now = house
+    reply = ask(jarvis, "Turn off the ceiling lights.", room="Bedroom")["reply"]
+    assert now() == ALL_ON | {"Ceiling Lights": "off"}, reply

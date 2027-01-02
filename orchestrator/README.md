@@ -354,7 +354,17 @@ uv run jarvis ask --room Bedroom "turn off the light"
   that fails keeps the last list. `GetLiveContext` must be among the tools
   the server may offer (`only`), as it is in the file `deploy/setup.sh`
   writes.
-  The list is not put in the prompt. That was tried and measured: the
+- **A device named from a room with lights of its own.** "Put the ceiling
+  lights on", said in the bedroom, is sometimes sent as the lights in the
+  Bedroom. The turn's tools are told what was said, and when a call names
+  no device and the words hold the whole name of exactly one device of that
+  kind, the call names that device and no area. A name that is only an
+  area and a kind ("Kitchen Lights") does not count, and a request with
+  "all", "except", "and" or the like is left as the model sent it.
+  Measured on the evaluation's request: `gemma4:12b` 0 in 10 before and 10
+  in 10 after; `qwen3:8b` 20 in 20 both ways on the day, having missed it
+  in earlier runs.
+- The list is not put in the prompt. That was tried and measured: the
   model found the ceiling lights five times in ten, and took "the lamp" for
   the device called Reading Lamp ten times in ten.
 - Typed into Home Assistant's Assist box, "turn off the kitchen lights" is

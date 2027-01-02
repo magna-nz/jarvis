@@ -34,7 +34,7 @@ from mcp.client.streamable_http import create_mcp_http_client, streamable_http_c
 from mcp.shared.exceptions import RequestTimeoutError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from .devices import LIVE_CONTEXT, Device, named_not_in
+from .devices import LIVE_CONTEXT, Device, named_in_words, named_not_in
 
 log = logging.getLogger(__name__)
 
@@ -951,6 +951,12 @@ class TurnTools:
     max_result_chars: int
     # What each server's devices are called, for putting a call right.
     devices: Mapping[str, Sequence[Device]] = field(default_factory=dict)
+    # What the person said in this turn, for the same.
+    said: str | None = None
+
+    def hearing(self, said: str) -> "TurnTools":
+        """The same tools, knowing what was said in the turn they are for."""
+        return dataclasses.replace(self, said=said)
 
     def specs(self) -> list[dict[str, Any]]:
         return [tool.spec() for _, tool in self.tools.values()]
@@ -987,9 +993,12 @@ class TurnTools:
         # room: one filled in from the request is where the person is.
         area_given = bool(parsed.get("area"))
         parsed = aim_at_devices(tool, parsed, room)
-        if tool.finds_devices and area_given:
+        if tool.finds_devices:
             known = self.devices.get(getattr(server, "name", ""), ())
-            parsed = named_not_in(known, parsed, room=room)
+            if area_given:
+                parsed = named_not_in(known, parsed, room=room)
+            # The person named one device and the model asked for a room of them.
+            parsed = named_in_words(known, parsed, self.said)
         worked, text = await server.call(tool, parsed)
         if not worked and isinstance(text, Refusal):
             # Only after the server answered: a call that timed out may

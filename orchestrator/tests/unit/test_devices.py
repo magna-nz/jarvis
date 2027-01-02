@@ -5,7 +5,13 @@ import json
 
 import pytest
 
-from jarvis_orchestrator.devices import Device, Devices, named_not_in, parse_live_context
+from jarvis_orchestrator.devices import (
+    Device,
+    Devices,
+    named_in_words,
+    named_not_in,
+    parse_live_context,
+)
 
 # As Home Assistant's tool answers, attributes and all.
 ANSWER = json.dumps(
@@ -190,6 +196,69 @@ def test_the_room_the_request_came_from_is_a_room():
 def test_with_no_list_nothing_is_changed():
     arguments = {"area": "Ceiling", "domain": ["light"]}
     assert named_not_in([], arguments) is arguments
+
+
+IN_BEDROOM = {"area": "Bedroom", "domain": ["light"]}
+CEILING = {"name": "Ceiling Lights", "domain": ["light"]}
+
+
+@pytest.mark.parametrize(
+    ("said", "arguments", "expected"),
+    [
+        ("Put the ceiling lights on.", IN_BEDROOM, CEILING),
+        ("put the CEILING   lights on", IN_BEDROOM, CEILING),
+        ("Turn on the ceiling-lights, please!", IN_BEDROOM, CEILING),
+        # No area in the call, text for the domain, a floor: all the same.
+        ("ceiling lights off", {"domain": ["light"]}, CEILING),
+        ("ceiling lights off", {"domain": "light"}, {"name": "Ceiling Lights", "domain": "light"}),
+        ("ceiling lights off", {"floor": "Up", "domain": ["light"]}, CEILING),
+        # By any of its names, and the call gets the one that was said.
+        ("the reading lamp please", IN_BEDROOM, {"name": "Reading Lamp", "domain": ["light"]}),
+        # What else is in the call stays.
+        ("dim the ceiling lights", {**IN_BEDROOM, "brightness": 40}, {**CEILING, "brightness": 40}),
+        # Not the whole name, or not as whole words.
+        ("Put the ceiling light on.", IN_BEDROOM, None),
+        ("Put the lights on.", IN_BEDROOM, None),
+        ("the subceiling lights", IN_BEDROOM, None),
+        ("ceiling and lights", IN_BEDROOM, None),
+        # A kind of thing names no one device, though one answers to it.
+        ("Turn on the lamp.", IN_BEDROOM, None),
+        # An area and a kind: left to mean what the model took it to mean.
+        ("Turn off the kitchen lights.", {"area": "Kitchen", "domain": ["light"]}, None),
+        ("Turn off the galley lamp.", IN_BEDROOM, None),
+        # Another kind of thing.
+        ("Turn the desk fan off.", IN_BEDROOM, None),
+        ("Turn the desk fan off.", {"area": "Bedroom", "domain": ["fan"]},
+         {"name": "Desk Fan", "domain": ["fan"]}),
+        # Two devices of the name, or two names said.
+        ("the hall lamp", IN_BEDROOM, None),
+        ("the ceiling lights the desk lamp", IN_BEDROOM, None),
+        # Said with a word that may make it not the only one, or not it at all.
+        ("Turn off everything except the ceiling lights.", IN_BEDROOM, None),
+        ("Turn off the lights but not the ceiling lights.", IN_BEDROOM, None),
+        ("All the lights and the ceiling lights.", IN_BEDROOM, None),
+        ("The ceiling lights and the lights here.", IN_BEDROOM, None),
+        # The call already names a device, or says no kind.
+        ("ceiling lights", {"name": "Desk Lamp", "domain": ["light"]}, None),
+        ("ceiling lights", {"area": "Bedroom"}, None),
+        ("ceiling lights", {"area": "Bedroom", "domain": []}, None),
+        ("ceiling lights", {"area": "Bedroom", "domain": [1]}, None),
+        ("ceiling lights", {"area": "Bedroom", "domain": {"a": 1}}, None),
+        # Nothing was said, or not in words.
+        ("", IN_BEDROOM, None),
+        (None, IN_BEDROOM, None),
+        (5, IN_BEDROOM, None),
+    ],
+)  # fmt: skip
+def test_a_device_named_in_what_was_said_is_the_one_called(said, arguments, expected):
+    before = dict(arguments)
+    assert named_in_words(HOUSE, arguments, said) == (arguments if expected is None else expected)
+    assert arguments == before
+
+
+def test_with_no_list_what_was_said_changes_nothing():
+    assert named_in_words([], IN_BEDROOM, "the ceiling lights") is IN_BEDROOM
+    assert named_in_words(HOUSE, None, "the ceiling lights") is None
 
 
 class FakeServer:

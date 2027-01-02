@@ -162,7 +162,7 @@ result.
 | Model | Thinking | Runs right | Requests always right | Median | 90% under |
 |---|---|---|---|---|---|
 | `gemma4:12b` | off | 97% | 58 of 60 | 2.3 s | 6.6 s |
-| **`qwen3:8b`** | **off** | **97%** | **57 of 60** | **1.3 s** | **1.9 s** |
+| **`qwen3:8b`** | **off** | **97%** | **57 of 60** | **1.3 s** | **1.8 s** |
 | `qwen3:8b` | low | 96% | 56 of 60 | 8.1 s | 21.3 s |
 | `qwen3:14b` | off | 91% | 53 of 60 | 2.5 s | 3.2 s |
 | `qwen3.5:4b` | low | 82% | 38 of 60 | 6.3 s | 13.2 s |
@@ -195,7 +195,9 @@ What the chosen model still gets wrong every time: "how do I boil an egg"
 (it says it cannot help). Two times in three it answers seven
 times eight with a Chinese numeral. Asked for "the ceiling
 lights" from a room that has other lights, it and most of the others
-sometimes switch that room's instead (#90). `gemma4:12b`'s
+sometimes switched that room's instead, and `gemma4:12b` always did; the
+orchestrator now calls the device that was named ([6.4](#64-device-control)).
+`gemma4:12b`'s
 own fault is the worse kind: told "I think I left the kitchen lights on", it
 turned them off unasked two times in three.
 
@@ -380,7 +382,13 @@ every five minutes. Home Assistant's tools find a device by its exact name or
 by area and kind, and a small model sends "the ceiling lights" as the lights
 in an area called Ceiling. When no area has that name and exactly one device
 of that kind has a name starting with it, the orchestrator names that device
-in the call. The list is not given to the LLM: measured, it made the model
+in the call. The same list puts right a call for the wrong room: "put the
+ceiling lights on", said in the bedroom, is sent as the lights in the
+Bedroom. When a call names no device and what was said holds the whole name
+of exactly one device of that kind, that device is called, wherever it is.
+A name that is only an area and a kind ("Kitchen Lights") does not count,
+and nothing is changed when it was said with "all", "except", "and" or the
+like. The list is not given to the LLM: measured, it made the model
 pick devices off the list for plain requests like "the lamp".
 
 ### 6.5 Music
