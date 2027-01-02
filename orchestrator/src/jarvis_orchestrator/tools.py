@@ -269,7 +269,7 @@ def _allows_list(schema: dict[str, Any]) -> bool:
         return True
     return any(
         isinstance(option, dict) and option.get("type") == "array"
-        for option in schema.get("anyOf", [])
+        for option in (*schema.get("anyOf", []), *schema.get("oneOf", []))
     )
 
 

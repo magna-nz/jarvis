@@ -394,3 +394,10 @@ async def test_a_text_domain_reaches_the_server_as_a_list(home):
     result = await tools.call(OFF, '{"area": "Kitchen", "domain": "light"}', room=None)
     assert result.ok, result.text
     assert off() == {"Kitchen Lights"} and calls()[-1]["domain"] == ["light"]
+
+
+def test_a_list_offered_as_one_of_is_still_a_list():
+    domain = {"oneOf": [{"type": "array", "items": {"type": "string"}}, {"type": "null"}]}
+    schema = {"type": "object", "properties": {"name": {}, "area": {}, "domain": domain}}
+    tool = describe_tool("other", "switch", "", schema)
+    assert aim_at_devices(tool, {"area": "Kitchen", "domain": "light"}, None)["domain"] == ["light"]

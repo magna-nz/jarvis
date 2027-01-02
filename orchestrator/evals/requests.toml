@@ -383,7 +383,7 @@ reply_any = ["56", "fifty-six", "fifty six"]
 id = "answer-grams"
 kind = "answer"
 say = "How many grams are in a kilogram?"
-reply_any = ["1000", "1,000", "one thousand", "a thousand", "thousand"]
+reply_any = ["1000", "1,000", "one thousand", "a thousand"]
 
 [[case]]
 id = "answer-boiling"

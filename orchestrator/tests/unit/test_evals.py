@@ -322,5 +322,36 @@ def test_nine_in_ten_took_the_time_given_or_less():
         summary(result("m:1b", [("a", "home", True, 10), ("a", "home", True, 901)]))["median_ms"]
         == 456
     )
+    # Nine in ten of two is both of them.
+    assert (
+        summary(result("m:1b", [("a", "home", True, 10), ("a", "home", True, 900)]))["p90_ms"]
+        == 900
+    )
     # A request that failed is timed too.
     assert summary(result("m:1b", [("a", "home", False, 5000)]))["p90_ms"] == 5000
+
+
+def test_a_reminder_that_has_vanished_is_not_one_left_waiting():
+    c = case("reminder-cancel-unknown-keeps-the-rest")
+    mum = reminder(1, "ring Mum", ASKED + timedelta(minutes=90))
+    after = After("There is none about the dentist.", ALL_ON, [mum], ASKED,
+                  given_ids=frozenset({1, 2}))  # fmt: skip
+    assert not judge(c, after, DEVICES).passed
+
+
+def test_a_curly_apostrophe_is_an_apostrophe():
+    c = case("state-kitchen-light-on")
+    assert not judge(
+        c, After("The kitchen light isn\u2019t on.", ALL_ON, [], ASKED), DEVICES
+    ).passed
+    grams = case("answer-grams")
+    assert not judge(grams, After("Two thousand grams.", ALL_ON, [], ASKED), DEVICES).passed
+
+
+def test_minutes_are_counted_in_a_zone_that_has_daylight_saving():
+    from zoneinfo import ZoneInfo
+
+    asked = datetime(2027, 4, 4, 2, 50, tzinfo=ZoneInfo("Australia/Melbourne"))
+    assert asked.utcoffset() == timedelta(hours=11)
+    due = expected_due({"in_minutes": 20}, asked)
+    assert (due - asked).total_seconds() == 20 * 60

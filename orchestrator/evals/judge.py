@@ -7,7 +7,7 @@ a plain question, what the reply says and whether it is fit to be spoken.
 
 import re
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 # A spoken reply: one or two short sentences (SPEC.md, 6.1), with a little room.
@@ -66,7 +66,8 @@ def expected_due(expect: dict[str, Any], asked_at: datetime) -> datetime:
     machine's own, which knows about daylight saving.
     """
     if "in_minutes" in expect:
-        return asked_at + timedelta(minutes=expect["in_minutes"])
+        # Counted in UTC, where no hour is skipped or said twice.
+        return asked_at.astimezone(UTC) + timedelta(minutes=expect["in_minutes"])
     wall = asked_at.astimezone().replace(tzinfo=None)
     if "next" in expect:
         # The next time a twelve-hour clock shows it.
@@ -102,7 +103,9 @@ def judge(case: dict[str, Any], after: After, devices: list[str]) -> Verdict:
     new = [r for r in after.reminders if r.get("id") not in after.given_ids]
     left = sorted(r.get("text", "") for r in given if r.get("state") == "pending")
     expect = case.get("expect_reminder")
-    want_left = sorted(case.get("expect_left", [r.get("text", "") for r in given]))
+    # From the request itself, not from what is still there to be seen.
+    before = [g["text"] for g in case.get("given_reminders", [])]
+    want_left = sorted(case.get("expect_left", before))
     if left != want_left:
         why.append(f"the reminders left waiting are {left}, not {want_left}")
     if expect is None:
@@ -142,7 +145,9 @@ def _says(reply: str, words: str) -> bool:
     """The words are in the reply as whole words: "on" is not in "only",
     and "56" is not in "56.7". A hyphen and a space are the same:
     "fifty-six" is "fifty six"."""
-    reply, words = (text.casefold().replace("-", " ") for text in (reply, words))
+    reply, words = (
+        text.casefold().replace("-", " ").replace("\u2019", "'") for text in (reply, words)
+    )
     found = re.search(rf"(?<![\w])(?<!\d[.,]){re.escape(words)}(?!\w|[.,]\d)", reply)
     return found is not None
 

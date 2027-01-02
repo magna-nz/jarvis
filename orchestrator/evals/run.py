@@ -100,7 +100,10 @@ class Stack:
         # Longer than a turn may take, so the service always answers first
         # and nothing of one request is still running during the next.
         self.http = httpx.Client(
-            base_url=f"http://127.0.0.1:{port}", timeout=settings.turn_timeout_seconds + 60
+            base_url=f"http://127.0.0.1:{port}",
+            timeout=settings.turn_timeout_seconds + 60,
+            # Straight to our own server, whatever proxy the environment names.
+            trust_env=False,
         )
 
     def __enter__(self) -> "Stack":
@@ -150,7 +153,8 @@ class Stack:
         self.state.write_text(json.dumps(house))
 
     def reminders(self, state: str = "all") -> list[dict[str, Any]]:
-        return self.http.get("/v1/reminders", params={"state": state}).json()["reminders"]
+        response = self.http.get("/v1/reminders", params={"state": state})
+        return response.raise_for_status().json()["reminders"]
 
     def ask(self, case: dict[str, Any]) -> tuple[After, dict[str, int]]:
         """Sets the scene, asks once, and looks at what happened."""
