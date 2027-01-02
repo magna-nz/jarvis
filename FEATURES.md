@@ -44,7 +44,7 @@ A feature's issue sits in the slice where it is finished. Its sub-issues sit in 
   Done when each turn writes one log line with time spent in the LLM, in each tool, and in total.
 - [x] **C6. Scheduler and state** ([#6](https://github.com/magna-nz/jarvis/issues/6)) · slice 2
   Done when a reminder created before a restart still fires after it.
-- [ ] **C7. Model evaluation** ([#7](https://github.com/magna-nz/jarvis/issues/7)) · slice 2
+- [x] **C7. Model evaluation** ([#7](https://github.com/magna-nz/jarvis/issues/7)) · slice 2
   Done when a set of real requests has been run against the candidate models, and one is chosen with its accuracy and speed written down.
 - [ ] **C8. Room hardware** ([#8](https://github.com/magna-nz/jarvis/issues/8)) · slice 3 · 🔌
   Done when the puck is on the network, set up in Home Assistant, and using the Jarvis pipeline.
