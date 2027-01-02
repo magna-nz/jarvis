@@ -89,6 +89,12 @@ def _switch(state: str, name: str | None, area: str | None, domain: list[str] | 
     )
 
 
+def _several(domain: str | list[str] | None) -> list[str] | None:
+    """Home Assistant takes one domain as text or several as a list
+    (`EnsureList` in its intent schema), so this does too."""
+    return [domain] if isinstance(domain, str) else domain
+
+
 def build_server() -> MCPServer:
     server = MCPServer("home-assistant", log_level="ERROR")
 
@@ -103,9 +109,9 @@ def build_server() -> MCPServer:
         name: str | None = None,
         area: str | None = None,
         floor: str | None = None,
-        domain: list[str] | None = None,
+        domain: str | list[str] | None = None,
     ) -> str:
-        return _switch("on", name, area, domain)
+        return _switch("on", name, area, _several(domain))
 
     @server.tool(
         name="intent__HassTurnOff",
@@ -118,9 +124,9 @@ def build_server() -> MCPServer:
         name: str | None = None,
         area: str | None = None,
         floor: str | None = None,
-        domain: list[str] | None = None,
+        domain: str | list[str] | None = None,
     ) -> str:
-        return _switch("off", name, area, domain)
+        return _switch("off", name, area, _several(domain))
 
     @server.tool(
         name="homeassistant__GetLiveContext",

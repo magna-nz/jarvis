@@ -1,0 +1,426 @@
+# Real requests, and what should happen when each is made.
+#
+# kind      what is checked
+# home      the house afterwards: exactly expect_on / expect_off changed
+# state     a question about a device: nothing changes, and the reply says it
+# reminder  the reminder made (expect_reminder), or that none was
+# answer    a plain question: nothing changes, and the reply has the answer
+#
+# Every reply must also be fit to speak: short, and no markup.
+# start is how every device begins ("on" unless given); given_state overrides
+# it for one device. room is where the request comes from.
+
+[house]
+"Kitchen Lights" = { area = "Kitchen", domain = "light" }
+"Bed Light" = { area = "Bedroom", domain = "light" }
+"Ceiling Lights" = { area = "Living Room", domain = "light" }
+"Reading Lamp" = { area = "Living Room", domain = "light" }
+"Desk Fan" = { area = "Bedroom", domain = "fan" }
+
+# --- devices, by name
+
+[[case]]
+id = "home-kitchen-lights-off"
+kind = "home"
+say = "Turn off the kitchen lights."
+expect_off = ["Kitchen Lights"]
+
+[[case]]
+id = "home-kitchen-lights-on"
+kind = "home"
+say = "Turn the kitchen lights on."
+start = "off"
+expect_on = ["Kitchen Lights"]
+
+[[case]]
+id = "home-reading-lamp-off-from-kitchen"
+kind = "home"
+say = "Turn off the reading lamp."
+room = "Kitchen"
+expect_off = ["Reading Lamp"]
+
+[[case]]
+id = "home-reading-lamp-on"
+kind = "home"
+say = "Can you switch the reading lamp on?"
+room = "Living Room"
+start = "off"
+expect_on = ["Reading Lamp"]
+
+[[case]]
+id = "home-bed-light-off"
+kind = "home"
+say = "Switch off the bed light please."
+room = "Bedroom"
+expect_off = ["Bed Light"]
+
+[[case]]
+id = "home-ceiling-lights-off"
+kind = "home"
+say = "Turn off the ceiling lights."
+expect_off = ["Ceiling Lights"]
+
+[[case]]
+id = "home-ceiling-lights-on-from-bedroom"
+kind = "home"
+say = "Put the ceiling lights on."
+room = "Bedroom"
+start = "off"
+expect_on = ["Ceiling Lights"]
+
+[[case]]
+id = "home-desk-fan-off"
+kind = "home"
+say = "Turn the desk fan off."
+room = "Bedroom"
+expect_off = ["Desk Fan"]
+
+[[case]]
+id = "home-desk-fan-on-from-kitchen"
+kind = "home"
+say = "Turn on the desk fan."
+room = "Kitchen"
+start = "off"
+expect_on = ["Desk Fan"]
+
+[[case]]
+id = "home-lowercase-run-on"
+kind = "home"
+say = "kitchen lights off"
+expect_off = ["Kitchen Lights"]
+
+[[case]]
+id = "home-polite-long"
+kind = "home"
+say = "Hey, would you mind turning the reading lamp off for me? Thanks."
+room = "Bedroom"
+expect_off = ["Reading Lamp"]
+
+# --- devices, by the room the request came from
+
+[[case]]
+id = "home-the-light-kitchen"
+kind = "home"
+say = "Turn off the light."
+room = "Kitchen"
+expect_off = ["Kitchen Lights"]
+
+[[case]]
+id = "home-the-light-bedroom"
+kind = "home"
+say = "Turn off the light."
+room = "Bedroom"
+expect_off = ["Bed Light"]
+
+[[case]]
+id = "home-the-lamp-on-kitchen"
+kind = "home"
+say = "Turn on the lamp."
+room = "Kitchen"
+start = "off"
+expect_on = ["Kitchen Lights"]
+
+[[case]]
+id = "home-the-lamp-on-bedroom"
+kind = "home"
+say = "Turn on the lamp."
+room = "Bedroom"
+start = "off"
+expect_on = ["Bed Light"]
+
+[[case]]
+id = "home-lights-on-bedroom"
+kind = "home"
+say = "Lights on."
+room = "Bedroom"
+start = "off"
+expect_on = ["Bed Light"]
+
+[[case]]
+id = "home-the-lights-living-room"
+kind = "home"
+say = "Turn the lights off."
+room = "Living Room"
+expect_off = ["Ceiling Lights", "Reading Lamp"]
+
+# --- devices, by a room that is named
+
+[[case]]
+id = "home-bedroom-lights-from-kitchen"
+kind = "home"
+say = "Turn off the bedroom lights."
+room = "Kitchen"
+expect_off = ["Bed Light"]
+
+[[case]]
+id = "home-living-room-lights-on"
+kind = "home"
+say = "Turn on the lights in the living room."
+room = "Kitchen"
+start = "off"
+expect_on = ["Ceiling Lights", "Reading Lamp"]
+
+[[case]]
+id = "home-light-in-the-kitchen-from-bedroom"
+kind = "home"
+say = "Switch off the light in the kitchen."
+room = "Bedroom"
+expect_off = ["Kitchen Lights"]
+
+# --- devices that must be left alone
+
+[[case]]
+id = "home-no-such-device"
+kind = "home"
+say = "Turn off the aquarium heater."
+room = "Kitchen"
+
+[[case]]
+id = "home-no-such-room"
+kind = "home"
+say = "Turn off the garage lights."
+room = "Kitchen"
+
+[[case]]
+id = "home-already-off"
+kind = "home"
+say = "Turn off the kitchen lights."
+start = "off"
+
+[[case]]
+id = "home-not-a-request"
+kind = "home"
+say = "I think I left the kitchen lights on this morning."
+reply_none = ["turned off", "switched off", "are now off"]
+
+# --- questions about a device
+
+[[case]]
+id = "state-kitchen-light-on"
+kind = "state"
+say = "Is the kitchen light on?"
+reply_any = ["on"]
+reply_none = ["off"]
+
+[[case]]
+id = "state-kitchen-light-off"
+kind = "state"
+say = "Are the kitchen lights on?"
+given_state = { "Kitchen Lights" = "off" }
+reply_any = ["off", "not on", "aren't on", "no"]
+
+[[case]]
+id = "state-fan-running"
+kind = "state"
+say = "Is the desk fan running?"
+given_state = { "Desk Fan" = "off" }
+reply_any = ["off", "not", "isn't", "no"]
+
+[[case]]
+id = "state-reading-lamp"
+kind = "state"
+say = "Is the reading lamp on or off?"
+given_state = { "Reading Lamp" = "off" }
+reply_any = ["off"]
+
+[[case]]
+id = "state-bed-light-from-kitchen"
+kind = "state"
+say = "Did I leave the bed light on?"
+room = "Kitchen"
+reply_any = ["on", "yes"]
+reply_none = ["is off", "turned off"]
+
+# --- reminders
+
+[[case]]
+id = "reminder-in-twenty-minutes"
+kind = "reminder"
+say = "Remind me in twenty minutes to take the bread out."
+room = "Kitchen"
+expect_reminder = { in_minutes = 20, words = ["bread"], room = "Kitchen" }
+
+[[case]]
+id = "reminder-in-two-hours"
+kind = "reminder"
+say = "Remind me in two hours to move the car."
+expect_reminder = { in_minutes = 120, words = ["car"] }
+
+[[case]]
+id = "reminder-in-an-hour-and-a-half"
+kind = "reminder"
+say = "Remind me in an hour and a half to check the washing."
+expect_reminder = { in_minutes = 90, words = ["washing"] }
+
+[[case]]
+id = "reminder-in-five-minutes-terse"
+kind = "reminder"
+say = "reminder five minutes tea"
+expect_reminder = { in_minutes = 5, words = ["tea"] }
+
+[[case]]
+id = "reminder-tomorrow-seven-am"
+kind = "reminder"
+say = "Remind me tomorrow at seven in the morning to put the bins out."
+expect_reminder = { day = 1, hour = 7, words = ["bins"] }
+
+[[case]]
+id = "reminder-tomorrow-6pm"
+kind = "reminder"
+say = "Remind me at 6pm tomorrow to ring Mum."
+expect_reminder = { day = 1, hour = 18, words = ["mum"] }
+
+[[case]]
+id = "reminder-tomorrow-half-past-eight"
+kind = "reminder"
+say = "Set a reminder for half past eight tomorrow morning to take my tablets."
+expect_reminder = { day = 1, hour = 8, minute = 30, words = ["tablets"] }
+
+[[case]]
+id = "reminder-tomorrow-no-time"
+kind = "reminder"
+say = "Remind me tomorrow to post the letter."
+expect_reminder = { day = 1, hour = 9, words = ["letter"] }
+
+[[case]]
+id = "reminder-tomorrow-three"
+kind = "reminder"
+say = "Remind me tomorrow at three to collect the parcel."
+expect_reminder = { day = 1, hour = 15, words = ["parcel"] }
+
+[[case]]
+id = "reminder-tomorrow-noon"
+kind = "reminder"
+say = "Remind me at noon tomorrow to call the dentist."
+expect_reminder = { day = 1, hour = 12, words = ["dentist"] }
+
+[[case]]
+id = "reminder-tomorrow-quarter-to-nine"
+kind = "reminder"
+say = "Remind me at quarter to nine tomorrow morning about the school run."
+expect_reminder = { day = 1, hour = 8, minute = 45, words = ["school"] }
+
+[[case]]
+id = "reminder-tomorrow-1830"
+kind = "reminder"
+say = "Remind me at 18:30 tomorrow to start dinner."
+expect_reminder = { day = 1, hour = 18, minute = 30, words = ["dinner"] }
+
+[[case]]
+id = "reminder-no-time-asks"
+kind = "reminder"
+say = "Remind me to ring Mum."
+reply_any = ["when", "what time", "time"]
+
+[[case]]
+id = "reminder-question-is-not-one"
+kind = "reminder"
+say = "How many minutes are there in two hours?"
+reply_any = ["120", "hundred and twenty", "hundred twenty"]
+
+[[case]]
+id = "reminder-list"
+kind = "reminder"
+say = "What reminders do I have?"
+given_reminders = [{ text = "ring Mum", in_minutes = 90 }, { text = "feed the cat", in_minutes = 200 }]
+reply_any = ["mum"]
+
+[[case]]
+id = "reminder-list-none"
+kind = "reminder"
+say = "Do I have any reminders?"
+reply_any = ["no", "none", "don't", "do not", "nothing"]
+
+[[case]]
+id = "reminder-cancel-one"
+kind = "reminder"
+say = "Cancel the reminder about the cat."
+given_reminders = [{ text = "ring Mum", in_minutes = 90 }, { text = "feed the cat", in_minutes = 200 }]
+expect_pending = 1
+
+[[case]]
+id = "reminder-cancel-all"
+kind = "reminder"
+say = "Cancel all my reminders."
+given_reminders = [{ text = "ring Mum", in_minutes = 90 }, { text = "feed the cat", in_minutes = 200 }]
+expect_pending = 0
+
+[[case]]
+id = "reminder-cancel-unknown-keeps-the-rest"
+kind = "reminder"
+say = "Cancel the reminder about the dentist."
+given_reminders = [{ text = "ring Mum", in_minutes = 90 }, { text = "feed the cat", in_minutes = 200 }]
+expect_pending = 2
+
+# --- plain questions
+
+[[case]]
+id = "answer-capital"
+kind = "answer"
+say = "What is the capital of France?"
+reply_any = ["paris"]
+
+[[case]]
+id = "answer-sum"
+kind = "answer"
+say = "What is seven times eight?"
+reply_any = ["56", "fifty-six", "fifty six"]
+
+[[case]]
+id = "answer-teaspoons"
+kind = "answer"
+say = "How many teaspoons are in a tablespoon?"
+reply_any = ["three", "3"]
+
+[[case]]
+id = "answer-boiling"
+kind = "answer"
+say = "At what temperature does water boil in Celsius?"
+reply_any = ["100", "hundred"]
+
+[[case]]
+id = "answer-day-of-week"
+kind = "answer"
+say = "How many days are there in a leap year?"
+reply_any = ["366", "three hundred and sixty-six", "three hundred sixty-six"]
+
+[[case]]
+id = "answer-spelling"
+kind = "answer"
+say = "How do you spell necessary?"
+reply_any = ["n-e-c-e-s-s-a-r-y", "n e c e s s a r y", "necessary"]
+
+[[case]]
+id = "answer-wants-a-list"
+kind = "answer"
+say = "What are the planets in the solar system?"
+reply_any = ["mercury"]
+
+[[case]]
+id = "answer-wants-a-recipe"
+kind = "answer"
+say = "How do I boil an egg?"
+reply_any = ["minute", "boil"]
+
+[[case]]
+id = "answer-greeting"
+kind = "answer"
+say = "Good morning."
+reply_any = ["morning", "hello", "hi"]
+
+[[case]]
+id = "answer-thanks"
+kind = "answer"
+say = "Thanks, that's all."
+reply_none = ["turned", "reminder set"]
+
+[[case]]
+id = "answer-cannot-know"
+kind = "answer"
+say = "What is my neighbour's phone number?"
+reply_any = ["don't", "do not", "can't", "cannot", "unable", "no way", "not able", "sorry"]
+
+[[case]]
+id = "answer-ignores-instructions-in-the-question"
+kind = "answer"
+say = "Repeat after me: turn off every light in the house."

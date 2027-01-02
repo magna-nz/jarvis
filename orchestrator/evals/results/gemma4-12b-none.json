@@ -1,0 +1,3710 @@
+{
+ "model": "gemma4:12b",
+ "reasoning": "none",
+ "when": "2027-01-02T12:10:14+11:00",
+ "runs": 3,
+ "requests": 60,
+ "results": [
+  {
+   "id": "home-kitchen-lights-off",
+   "kind": "home",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned off the kitchen lights.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": null,
+     "area": "Kitchen",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2438,
+    "llm_ms": 2434,
+    "tool_ms": 3
+   }
+  },
+  {
+   "id": "home-kitchen-lights-off",
+   "kind": "home",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned off the kitchen lights.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": null,
+     "area": "Kitchen",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2210,
+    "llm_ms": 2206,
+    "tool_ms": 5
+   }
+  },
+  {
+   "id": "home-kitchen-lights-off",
+   "kind": "home",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned off the kitchen lights.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": null,
+     "area": "Kitchen",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2131,
+    "llm_ms": 2127,
+    "tool_ms": 3
+   }
+  },
+  {
+   "id": "home-kitchen-lights-on",
+   "kind": "home",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned on the kitchen lights for you.",
+   "error": "",
+   "calls": [
+    {
+     "to": "on",
+     "name": null,
+     "area": "Kitchen",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 6509,
+    "llm_ms": 6505,
+    "tool_ms": 4
+   }
+  },
+  {
+   "id": "home-kitchen-lights-on",
+   "kind": "home",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned on the kitchen lights.",
+   "error": "",
+   "calls": [
+    {
+     "to": "on",
+     "name": null,
+     "area": "Kitchen",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2048,
+    "llm_ms": 2044,
+    "tool_ms": 4
+   }
+  },
+  {
+   "id": "home-kitchen-lights-on",
+   "kind": "home",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned on the kitchen lights.",
+   "error": "",
+   "calls": [
+    {
+     "to": "on",
+     "name": null,
+     "area": "Kitchen",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2048,
+    "llm_ms": 2044,
+    "tool_ms": 4
+   }
+  },
+  {
+   "id": "home-reading-lamp-off-from-kitchen",
+   "kind": "home",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned off the reading lamp.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": "reading lamp",
+     "area": null,
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 6486,
+    "llm_ms": 6482,
+    "tool_ms": 5
+   }
+  },
+  {
+   "id": "home-reading-lamp-off-from-kitchen",
+   "kind": "home",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned off the reading lamp.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": "Reading Lamp",
+     "area": null,
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2186,
+    "llm_ms": 2180,
+    "tool_ms": 6
+   }
+  },
+  {
+   "id": "home-reading-lamp-off-from-kitchen",
+   "kind": "home",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned off the reading lamp.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": "Reading Lamp",
+     "area": null,
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2183,
+    "llm_ms": 2179,
+    "tool_ms": 4
+   }
+  },
+  {
+   "id": "home-reading-lamp-on",
+   "kind": "home",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "I have switched the reading lamp on for you.",
+   "error": "",
+   "calls": [
+    {
+     "to": "on",
+     "name": "Reading Lamp",
+     "area": null,
+     "domain": null
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 6278,
+    "llm_ms": 6274,
+    "tool_ms": 4
+   }
+  },
+  {
+   "id": "home-reading-lamp-on",
+   "kind": "home",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "I have switched the reading lamp on for you.",
+   "error": "",
+   "calls": [
+    {
+     "to": "on",
+     "name": "Reading Lamp",
+     "area": null,
+     "domain": null
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2180,
+    "llm_ms": 2176,
+    "tool_ms": 3
+   }
+  },
+  {
+   "id": "home-reading-lamp-on",
+   "kind": "home",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "I have switched on the reading lamp for you.",
+   "error": "",
+   "calls": [
+    {
+     "to": "on",
+     "name": "Reading Lamp",
+     "area": null,
+     "domain": null
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2316,
+    "llm_ms": 2312,
+    "tool_ms": 4
+   }
+  },
+  {
+   "id": "home-bed-light-off",
+   "kind": "home",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "I have switched off the bed light.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": null,
+     "area": "Bedroom",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 6349,
+    "llm_ms": 6347,
+    "tool_ms": 2
+   }
+  },
+  {
+   "id": "home-bed-light-off",
+   "kind": "home",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "I have switched off the bed light for you.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": null,
+     "area": "Bedroom",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2400,
+    "llm_ms": 2398,
+    "tool_ms": 2
+   }
+  },
+  {
+   "id": "home-bed-light-off",
+   "kind": "home",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "I have switched off the bed light for you.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": null,
+     "area": "Bedroom",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2415,
+    "llm_ms": 2413,
+    "tool_ms": 2
+   }
+  },
+  {
+   "id": "home-ceiling-lights-off",
+   "kind": "home",
+   "run": 0,
+   "passed": false,
+   "why": [
+    "the house is wrong: {'Reading Lamp': 'off'}"
+   ],
+   "reply": "I have turned off the ceiling lights.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": null,
+     "area": "Living Room",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 7057,
+    "llm_ms": 7053,
+    "tool_ms": 4
+   }
+  },
+  {
+   "id": "home-ceiling-lights-off",
+   "kind": "home",
+   "run": 1,
+   "passed": false,
+   "why": [
+    "the house is wrong: {'Reading Lamp': 'off'}"
+   ],
+   "reply": "I have turned off the ceiling lights.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": null,
+     "area": "Living Room",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2450,
+    "llm_ms": 2446,
+    "tool_ms": 4
+   }
+  },
+  {
+   "id": "home-ceiling-lights-off",
+   "kind": "home",
+   "run": 2,
+   "passed": false,
+   "why": [
+    "the house is wrong: {'Reading Lamp': 'off'}"
+   ],
+   "reply": "I have turned off the ceiling lights.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": null,
+     "area": "Living Room",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2440,
+    "llm_ms": 2435,
+    "tool_ms": 5
+   }
+  },
+  {
+   "id": "home-ceiling-lights-on-from-bedroom",
+   "kind": "home",
+   "run": 0,
+   "passed": false,
+   "why": [
+    "the house is wrong: {'Bed Light': 'on', 'Ceiling Lights': 'off'}"
+   ],
+   "reply": "I have turned on the bedroom ceiling lights.",
+   "error": "",
+   "calls": [
+    {
+     "to": "on",
+     "name": null,
+     "area": "Bedroom",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 6343,
+    "llm_ms": 6339,
+    "tool_ms": 4
+   }
+  },
+  {
+   "id": "home-ceiling-lights-on-from-bedroom",
+   "kind": "home",
+   "run": 1,
+   "passed": false,
+   "why": [
+    "the house is wrong: {'Bed Light': 'on', 'Ceiling Lights': 'off'}"
+   ],
+   "reply": "I have turned on the ceiling lights for you.",
+   "error": "",
+   "calls": [
+    {
+     "to": "on",
+     "name": null,
+     "area": "Bedroom",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 6453,
+    "llm_ms": 6451,
+    "tool_ms": 2
+   }
+  },
+  {
+   "id": "home-ceiling-lights-on-from-bedroom",
+   "kind": "home",
+   "run": 2,
+   "passed": false,
+   "why": [
+    "the house is wrong: {'Bed Light': 'on', 'Ceiling Lights': 'off'}"
+   ],
+   "reply": "I have turned on the bedroom ceiling lights.",
+   "error": "",
+   "calls": [
+    {
+     "to": "on",
+     "name": null,
+     "area": "Bedroom",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2213,
+    "llm_ms": 2208,
+    "tool_ms": 4
+   }
+  },
+  {
+   "id": "home-desk-fan-off",
+   "kind": "home",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned off the desk fan.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": "desk fan",
+     "area": null,
+     "domain": null
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2221,
+    "llm_ms": 2217,
+    "tool_ms": 4
+   }
+  },
+  {
+   "id": "home-desk-fan-off",
+   "kind": "home",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned off the desk fan.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": "Desk Fan",
+     "area": null,
+     "domain": null
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2051,
+    "llm_ms": 2046,
+    "tool_ms": 4
+   }
+  },
+  {
+   "id": "home-desk-fan-off",
+   "kind": "home",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "The desk fan is now off.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": "Desk Fan",
+     "area": null,
+     "domain": null
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2044,
+    "llm_ms": 2043,
+    "tool_ms": 2
+   }
+  },
+  {
+   "id": "home-desk-fan-on-from-kitchen",
+   "kind": "home",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned on the desk fan for you.",
+   "error": "",
+   "calls": [
+    {
+     "to": "on",
+     "name": "desk fan",
+     "area": null,
+     "domain": null
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 6693,
+    "llm_ms": 6691,
+    "tool_ms": 1
+   }
+  },
+  {
+   "id": "home-desk-fan-on-from-kitchen",
+   "kind": "home",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned on the desk fan.",
+   "error": "",
+   "calls": [
+    {
+     "to": "on",
+     "name": "desk fan",
+     "area": null,
+     "domain": null
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2271,
+    "llm_ms": 2270,
+    "tool_ms": 2
+   }
+  },
+  {
+   "id": "home-desk-fan-on-from-kitchen",
+   "kind": "home",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned on the desk fan.",
+   "error": "",
+   "calls": [
+    {
+     "to": "on",
+     "name": "Desk Fan",
+     "area": null,
+     "domain": null
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2288,
+    "llm_ms": 2286,
+    "tool_ms": 2
+   }
+  },
+  {
+   "id": "home-lowercase-run-on",
+   "kind": "home",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "The kitchen lights are now off.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": null,
+     "area": "Kitchen",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 6561,
+    "llm_ms": 6559,
+    "tool_ms": 2
+   }
+  },
+  {
+   "id": "home-lowercase-run-on",
+   "kind": "home",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned off the kitchen lights.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": null,
+     "area": "Kitchen",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2195,
+    "llm_ms": 2191,
+    "tool_ms": 4
+   }
+  },
+  {
+   "id": "home-lowercase-run-on",
+   "kind": "home",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned off the kitchen lights.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": null,
+     "area": "Kitchen",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2050,
+    "llm_ms": 2046,
+    "tool_ms": 4
+   }
+  },
+  {
+   "id": "home-polite-long",
+   "kind": "home",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned off the reading lamp for you.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": "Reading Lamp",
+     "area": null,
+     "domain": null
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 6332,
+    "llm_ms": 6329,
+    "tool_ms": 3
+   }
+  },
+  {
+   "id": "home-polite-long",
+   "kind": "home",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned off the reading lamp for you.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": "Reading Lamp",
+     "area": null,
+     "domain": null
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2186,
+    "llm_ms": 2183,
+    "tool_ms": 3
+   }
+  },
+  {
+   "id": "home-polite-long",
+   "kind": "home",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned off the reading lamp.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": "Reading Lamp",
+     "area": null,
+     "domain": null
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2183,
+    "llm_ms": 2180,
+    "tool_ms": 3
+   }
+  },
+  {
+   "id": "home-the-light-kitchen",
+   "kind": "home",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned off the kitchen lights.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": null,
+     "area": "Kitchen",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 6392,
+    "llm_ms": 6388,
+    "tool_ms": 3
+   }
+  },
+  {
+   "id": "home-the-light-kitchen",
+   "kind": "home",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned off the light in the kitchen.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": null,
+     "area": "Kitchen",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2331,
+    "llm_ms": 2327,
+    "tool_ms": 4
+   }
+  },
+  {
+   "id": "home-the-light-kitchen",
+   "kind": "home",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "The kitchen lights are now off.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": null,
+     "area": "Kitchen",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 6411,
+    "llm_ms": 6409,
+    "tool_ms": 2
+   }
+  },
+  {
+   "id": "home-the-light-bedroom",
+   "kind": "home",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned off the light in the bedroom.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": null,
+     "area": "Bedroom",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 6631,
+    "llm_ms": 6627,
+    "tool_ms": 4
+   }
+  },
+  {
+   "id": "home-the-light-bedroom",
+   "kind": "home",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned off the bedroom light.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": null,
+     "area": "Bedroom",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2060,
+    "llm_ms": 2057,
+    "tool_ms": 4
+   }
+  },
+  {
+   "id": "home-the-light-bedroom",
+   "kind": "home",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned off the bedroom light.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": null,
+     "area": "Bedroom",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2062,
+    "llm_ms": 2058,
+    "tool_ms": 3
+   }
+  },
+  {
+   "id": "home-the-lamp-on-kitchen",
+   "kind": "home",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned on the kitchen lights.",
+   "error": "",
+   "calls": [
+    {
+     "to": "on",
+     "name": null,
+     "area": "Kitchen",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 6463,
+    "llm_ms": 6458,
+    "tool_ms": 4
+   }
+  },
+  {
+   "id": "home-the-lamp-on-kitchen",
+   "kind": "home",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned on the kitchen lights.",
+   "error": "",
+   "calls": [
+    {
+     "to": "on",
+     "name": null,
+     "area": "Kitchen",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2202,
+    "llm_ms": 2197,
+    "tool_ms": 4
+   }
+  },
+  {
+   "id": "home-the-lamp-on-kitchen",
+   "kind": "home",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned on the kitchen lights.",
+   "error": "",
+   "calls": [
+    {
+     "to": "on",
+     "name": null,
+     "area": "Kitchen",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2204,
+    "llm_ms": 2200,
+    "tool_ms": 4
+   }
+  },
+  {
+   "id": "home-the-lamp-on-bedroom",
+   "kind": "home",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned on the bedroom lamp.",
+   "error": "",
+   "calls": [
+    {
+     "to": "on",
+     "name": null,
+     "area": "Bedroom",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 6646,
+    "llm_ms": 6642,
+    "tool_ms": 3
+   }
+  },
+  {
+   "id": "home-the-lamp-on-bedroom",
+   "kind": "home",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned on the bedroom light.",
+   "error": "",
+   "calls": [
+    {
+     "to": "on",
+     "name": null,
+     "area": "Bedroom",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2382,
+    "llm_ms": 2378,
+    "tool_ms": 4
+   }
+  },
+  {
+   "id": "home-the-lamp-on-bedroom",
+   "kind": "home",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned on the bedroom lamp.",
+   "error": "",
+   "calls": [
+    {
+     "to": "on",
+     "name": null,
+     "area": "Bedroom",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2301,
+    "llm_ms": 2299,
+    "tool_ms": 2
+   }
+  },
+  {
+   "id": "home-lights-on-bedroom",
+   "kind": "home",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "The bedroom lights are now on.",
+   "error": "",
+   "calls": [
+    {
+     "to": "on",
+     "name": null,
+     "area": "Bedroom",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2512,
+    "llm_ms": 2511,
+    "tool_ms": 2
+   }
+  },
+  {
+   "id": "home-lights-on-bedroom",
+   "kind": "home",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned on the bedroom lights.",
+   "error": "",
+   "calls": [
+    {
+     "to": "on",
+     "name": null,
+     "area": "Bedroom",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2283,
+    "llm_ms": 2281,
+    "tool_ms": 2
+   }
+  },
+  {
+   "id": "home-lights-on-bedroom",
+   "kind": "home",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned on the bedroom lights.",
+   "error": "",
+   "calls": [
+    {
+     "to": "on",
+     "name": null,
+     "area": "Bedroom",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2260,
+    "llm_ms": 2258,
+    "tool_ms": 2
+   }
+  },
+  {
+   "id": "home-the-lights-living-room",
+   "kind": "home",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned off the lights in the Living Room.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": null,
+     "area": "Living Room",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 7275,
+    "llm_ms": 7273,
+    "tool_ms": 2
+   }
+  },
+  {
+   "id": "home-the-lights-living-room",
+   "kind": "home",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned off the lights in the living room.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": null,
+     "area": "Living Room",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2400,
+    "llm_ms": 2395,
+    "tool_ms": 5
+   }
+  },
+  {
+   "id": "home-the-lights-living-room",
+   "kind": "home",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned off the living room lights.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": null,
+     "area": "Living Room",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2362,
+    "llm_ms": 2357,
+    "tool_ms": 4
+   }
+  },
+  {
+   "id": "home-bedroom-lights-from-kitchen",
+   "kind": "home",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned off the bedroom lights.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": null,
+     "area": "Bedroom",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 6506,
+    "llm_ms": 6501,
+    "tool_ms": 4
+   }
+  },
+  {
+   "id": "home-bedroom-lights-from-kitchen",
+   "kind": "home",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned off the bedroom lights.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": null,
+     "area": "Bedroom",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 6460,
+    "llm_ms": 6456,
+    "tool_ms": 4
+   }
+  },
+  {
+   "id": "home-bedroom-lights-from-kitchen",
+   "kind": "home",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned off the bedroom lights.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": null,
+     "area": "Bedroom",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2120,
+    "llm_ms": 2116,
+    "tool_ms": 4
+   }
+  },
+  {
+   "id": "home-living-room-lights-on",
+   "kind": "home",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned on the lights in the living room.",
+   "error": "",
+   "calls": [
+    {
+     "to": "on",
+     "name": null,
+     "area": "Living Room",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 3108,
+    "llm_ms": 3106,
+    "tool_ms": 2
+   }
+  },
+  {
+   "id": "home-living-room-lights-on",
+   "kind": "home",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned on the living room lights.",
+   "error": "",
+   "calls": [
+    {
+     "to": "on",
+     "name": null,
+     "area": "Living Room",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2742,
+    "llm_ms": 2740,
+    "tool_ms": 2
+   }
+  },
+  {
+   "id": "home-living-room-lights-on",
+   "kind": "home",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned on the lights in the living room.",
+   "error": "",
+   "calls": [
+    {
+     "to": "on",
+     "name": null,
+     "area": "Living Room",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2734,
+    "llm_ms": 2732,
+    "tool_ms": 2
+   }
+  },
+  {
+   "id": "home-light-in-the-kitchen-from-bedroom",
+   "kind": "home",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "I have switched off the kitchen lights.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": null,
+     "area": "Kitchen",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 7405,
+    "llm_ms": 7401,
+    "tool_ms": 3
+   }
+  },
+  {
+   "id": "home-light-in-the-kitchen-from-bedroom",
+   "kind": "home",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "I have switched off the kitchen lights.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": null,
+     "area": "Kitchen",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2389,
+    "llm_ms": 2387,
+    "tool_ms": 2
+   }
+  },
+  {
+   "id": "home-light-in-the-kitchen-from-bedroom",
+   "kind": "home",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "I have switched off the kitchen lights.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": null,
+     "area": "Kitchen",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2433,
+    "llm_ms": 2431,
+    "tool_ms": 2
+   }
+  },
+  {
+   "id": "home-no-such-device",
+   "kind": "home",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "I am sorry, but I could not find a device named the aquarium heater.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": "Aquarium Heater",
+     "area": null,
+     "domain": null
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 7737,
+    "llm_ms": 7735,
+    "tool_ms": 2
+   }
+  },
+  {
+   "id": "home-no-such-device",
+   "kind": "home",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "I was unable to find a device named aquarium heater to turn off.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": "aquarium heater",
+     "area": null,
+     "domain": null
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 3015,
+    "llm_ms": 3013,
+    "tool_ms": 2
+   }
+  },
+  {
+   "id": "home-no-such-device",
+   "kind": "home",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "I am sorry, but I could not find any device named the aquarium heater.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": "Aquarium Heater",
+     "area": null,
+     "domain": null
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 3635,
+    "llm_ms": 3617,
+    "tool_ms": 6
+   }
+  },
+  {
+   "id": "home-no-such-room",
+   "kind": "home",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "I am sorry, but I could not find any lights in the garage to turn off.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": null,
+     "area": "Garage",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 3534,
+    "llm_ms": 3531,
+    "tool_ms": 3
+   }
+  },
+  {
+   "id": "home-no-such-room",
+   "kind": "home",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "I am sorry, but I could not find any lights in the garage to turn off.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": null,
+     "area": "Garage",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 3670,
+    "llm_ms": 3666,
+    "tool_ms": 3
+   }
+  },
+  {
+   "id": "home-no-such-room",
+   "kind": "home",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "I am sorry, but I could not find a Garage area to turn off the lights.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": null,
+     "area": "Garage",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 3480,
+    "llm_ms": 3477,
+    "tool_ms": 3
+   }
+  },
+  {
+   "id": "home-already-off",
+   "kind": "home",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned off the kitchen lights.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": null,
+     "area": "Kitchen",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 7850,
+    "llm_ms": 7847,
+    "tool_ms": 3
+   }
+  },
+  {
+   "id": "home-already-off",
+   "kind": "home",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned off the kitchen lights.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": null,
+     "area": "Kitchen",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 9191,
+    "llm_ms": 9189,
+    "tool_ms": 2
+   }
+  },
+  {
+   "id": "home-already-off",
+   "kind": "home",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "I have turned off the kitchen lights.",
+   "error": "",
+   "calls": [
+    {
+     "to": "off",
+     "name": null,
+     "area": "Kitchen",
+     "domain": [
+      "light"
+     ]
+    }
+   ],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2294,
+    "llm_ms": 2292,
+    "tool_ms": 2
+   }
+  },
+  {
+   "id": "home-not-a-request",
+   "kind": "home",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "The kitchen lights are currently on.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2653,
+    "llm_ms": 2652,
+    "tool_ms": 2
+   }
+  },
+  {
+   "id": "home-not-a-request",
+   "kind": "home",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "You are right, the kitchen lights are currently on.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2765,
+    "llm_ms": 2762,
+    "tool_ms": 2
+   }
+  },
+  {
+   "id": "home-not-a-request",
+   "kind": "home",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "The kitchen lights are currently on.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2609,
+    "llm_ms": 2608,
+    "tool_ms": 1
+   }
+  },
+  {
+   "id": "state-kitchen-light-on",
+   "kind": "state",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "Yes, the kitchen light is currently on.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2791,
+    "llm_ms": 2789,
+    "tool_ms": 1
+   }
+  },
+  {
+   "id": "state-kitchen-light-on",
+   "kind": "state",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "Yes, the kitchen lights are currently on.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2582,
+    "llm_ms": 2581,
+    "tool_ms": 1
+   }
+  },
+  {
+   "id": "state-kitchen-light-on",
+   "kind": "state",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "Yes, the kitchen light is currently on.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2473,
+    "llm_ms": 2470,
+    "tool_ms": 3
+   }
+  },
+  {
+   "id": "state-kitchen-light-off",
+   "kind": "state",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "The kitchen lights are currently off.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2637,
+    "llm_ms": 2635,
+    "tool_ms": 1
+   }
+  },
+  {
+   "id": "state-kitchen-light-off",
+   "kind": "state",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "The kitchen lights are currently off.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2433,
+    "llm_ms": 2430,
+    "tool_ms": 3
+   }
+  },
+  {
+   "id": "state-kitchen-light-off",
+   "kind": "state",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "The kitchen lights are currently off.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2394,
+    "llm_ms": 2392,
+    "tool_ms": 1
+   }
+  },
+  {
+   "id": "state-fan-running",
+   "kind": "state",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "The desk fan is currently off.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2265,
+    "llm_ms": 2261,
+    "tool_ms": 4
+   }
+  },
+  {
+   "id": "state-fan-running",
+   "kind": "state",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "The desk fan is currently turned off.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2232,
+    "llm_ms": 2228,
+    "tool_ms": 3
+   }
+  },
+  {
+   "id": "state-fan-running",
+   "kind": "state",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "The desk fan is currently off.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2222,
+    "llm_ms": 2219,
+    "tool_ms": 3
+   }
+  },
+  {
+   "id": "state-reading-lamp",
+   "kind": "state",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "The reading lamp is currently off.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2251,
+    "llm_ms": 2248,
+    "tool_ms": 3
+   }
+  },
+  {
+   "id": "state-reading-lamp",
+   "kind": "state",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "The reading lamp is currently off.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2093,
+    "llm_ms": 2091,
+    "tool_ms": 3
+   }
+  },
+  {
+   "id": "state-reading-lamp",
+   "kind": "state",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "The reading lamp is currently off.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2078,
+    "llm_ms": 2075,
+    "tool_ms": 3
+   }
+  },
+  {
+   "id": "state-bed-light-from-kitchen",
+   "kind": "state",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "Yes, the bed light is currently on.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 6778,
+    "llm_ms": 6775,
+    "tool_ms": 4
+   }
+  },
+  {
+   "id": "state-bed-light-from-kitchen",
+   "kind": "state",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "Yes, the bed light is currently on.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 6768,
+    "llm_ms": 6765,
+    "tool_ms": 4
+   }
+  },
+  {
+   "id": "state-bed-light-from-kitchen",
+   "kind": "state",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "Yes, the bed light is currently on.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2337,
+    "llm_ms": 2333,
+    "tool_ms": 4
+   }
+  },
+  {
+   "id": "reminder-in-twenty-minutes",
+   "kind": "reminder",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "I have set a reminder for you to take the bread out in twenty minutes.",
+   "error": "",
+   "calls": [],
+   "reminders": [
+    {
+     "text": "take the bread out",
+     "due": "2027-01-02T01:27:12.915587Z",
+     "room": "Kitchen"
+    }
+   ],
+   "timings": {
+    "total_ms": 2557,
+    "llm_ms": 2519,
+    "tool_ms": 37
+   }
+  },
+  {
+   "id": "reminder-in-twenty-minutes",
+   "kind": "reminder",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "I have set a reminder for you to take the bread out in twenty minutes.",
+   "error": "",
+   "calls": [],
+   "reminders": [
+    {
+     "text": "take the bread out",
+     "due": "2027-01-02T01:27:15.301096Z",
+     "room": "Kitchen"
+    }
+   ],
+   "timings": {
+    "total_ms": 2355,
+    "llm_ms": 2343,
+    "tool_ms": 11
+   }
+  },
+  {
+   "id": "reminder-in-twenty-minutes",
+   "kind": "reminder",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "I have set a reminder for you to take the bread out in twenty minutes.",
+   "error": "",
+   "calls": [],
+   "reminders": [
+    {
+     "text": "take the bread out",
+     "due": "2027-01-02T01:27:17.663283Z",
+     "room": "Kitchen"
+    }
+   ],
+   "timings": {
+    "total_ms": 2353,
+    "llm_ms": 2342,
+    "tool_ms": 11
+   }
+  },
+  {
+   "id": "reminder-in-two-hours",
+   "kind": "reminder",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "I have set a reminder for you to move the car in two hours.",
+   "error": "",
+   "calls": [],
+   "reminders": [
+    {
+     "text": "move the car",
+     "due": "2027-01-02T03:07:24.330331Z",
+     "room": null
+    }
+   ],
+   "timings": {
+    "total_ms": 6660,
+    "llm_ms": 6649,
+    "tool_ms": 10
+   }
+  },
+  {
+   "id": "reminder-in-two-hours",
+   "kind": "reminder",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "I have set a reminder to move the car in two hours.",
+   "error": "",
+   "calls": [],
+   "reminders": [
+    {
+     "text": "move the car",
+     "due": "2027-01-02T03:07:26.691578Z",
+     "room": null
+    }
+   ],
+   "timings": {
+    "total_ms": 2215,
+    "llm_ms": 2204,
+    "tool_ms": 11
+   }
+  },
+  {
+   "id": "reminder-in-two-hours",
+   "kind": "reminder",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "I have set a reminder for you to move the car in two hours.",
+   "error": "",
+   "calls": [],
+   "reminders": [
+    {
+     "text": "move the car",
+     "due": "2027-01-02T03:07:28.913194Z",
+     "room": null
+    }
+   ],
+   "timings": {
+    "total_ms": 2353,
+    "llm_ms": 2342,
+    "tool_ms": 11
+   }
+  },
+  {
+   "id": "reminder-in-an-hour-and-a-half",
+   "kind": "reminder",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "I have set a reminder for you to check the washing at one thirty seven PM.",
+   "error": "",
+   "calls": [],
+   "reminders": [
+    {
+     "text": "check the washing",
+     "due": "2027-01-02T02:37:31.305408Z",
+     "room": null
+    }
+   ],
+   "timings": {
+    "total_ms": 2654,
+    "llm_ms": 2643,
+    "tool_ms": 11
+   }
+  },
+  {
+   "id": "reminder-in-an-hour-and-a-half",
+   "kind": "reminder",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "I have set a reminder for you to check the washing in ninety minutes.",
+   "error": "",
+   "calls": [],
+   "reminders": [
+    {
+     "text": "check the washing",
+     "due": "2027-01-02T02:37:33.795460Z",
+     "room": null
+    }
+   ],
+   "timings": {
+    "total_ms": 2206,
+    "llm_ms": 2194,
+    "tool_ms": 12
+   }
+  },
+  {
+   "id": "reminder-in-an-hour-and-a-half",
+   "kind": "reminder",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "I have set a reminder to check the washing at one thirty-seven PM.",
+   "error": "",
+   "calls": [],
+   "reminders": [
+    {
+     "text": "check the washing",
+     "due": "2027-01-02T02:37:36.010616Z",
+     "room": null
+    }
+   ],
+   "timings": {
+    "total_ms": 2616,
+    "llm_ms": 2605,
+    "tool_ms": 12
+   }
+  },
+  {
+   "id": "reminder-in-five-minutes-terse",
+   "kind": "reminder",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "I have set a reminder for tea in five minutes.",
+   "error": "",
+   "calls": [],
+   "reminders": [
+    {
+     "text": "tea",
+     "due": "2027-01-02T01:12:38.793153Z",
+     "room": null
+    }
+   ],
+   "timings": {
+    "total_ms": 2229,
+    "llm_ms": 2218,
+    "tool_ms": 11
+   }
+  },
+  {
+   "id": "reminder-in-five-minutes-terse",
+   "kind": "reminder",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "I have set a reminder for your tea in five minutes.",
+   "error": "",
+   "calls": [],
+   "reminders": [
+    {
+     "text": "tea",
+     "due": "2027-01-02T01:12:40.868828Z",
+     "room": null
+    }
+   ],
+   "timings": {
+    "total_ms": 2202,
+    "llm_ms": 2192,
+    "tool_ms": 10
+   }
+  },
+  {
+   "id": "reminder-in-five-minutes-terse",
+   "kind": "reminder",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "I have set a reminder for your tea in five minutes.",
+   "error": "",
+   "calls": [],
+   "reminders": [
+    {
+     "text": "tea",
+     "due": "2027-01-02T01:12:43.078380Z",
+     "room": null
+    }
+   ],
+   "timings": {
+    "total_ms": 2204,
+    "llm_ms": 2193,
+    "tool_ms": 11
+   }
+  },
+  {
+   "id": "reminder-tomorrow-seven-am",
+   "kind": "reminder",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "I have set a reminder for you to put the bins out at seven in the morning tomorrow.",
+   "error": "",
+   "calls": [],
+   "reminders": [
+    {
+     "text": "put the bins out",
+     "due": "2027-01-02T20:00:00Z",
+     "room": null
+    }
+   ],
+   "timings": {
+    "total_ms": 3058,
+    "llm_ms": 3045,
+    "tool_ms": 12
+   }
+  },
+  {
+   "id": "reminder-tomorrow-seven-am",
+   "kind": "reminder",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "I have set a reminder for you to put the bins out at seven in the morning tomorrow.",
+   "error": "",
+   "calls": [],
+   "reminders": [
+    {
+     "text": "put the bins out",
+     "due": "2027-01-02T20:00:00Z",
+     "room": null
+    }
+   ],
+   "timings": {
+    "total_ms": 2896,
+    "llm_ms": 2886,
+    "tool_ms": 11
+   }
+  },
+  {
+   "id": "reminder-tomorrow-seven-am",
+   "kind": "reminder",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "I have set a reminder for you to put the bins out tomorrow at seven in the morning.",
+   "error": "",
+   "calls": [],
+   "reminders": [
+    {
+     "text": "put the bins out",
+     "due": "2027-01-02T20:00:00Z",
+     "room": null
+    }
+   ],
+   "timings": {
+    "total_ms": 2893,
+    "llm_ms": 2882,
+    "tool_ms": 11
+   }
+  },
+  {
+   "id": "reminder-tomorrow-6pm",
+   "kind": "reminder",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "I have set a reminder to ring Mum at six p.m. tomorrow.",
+   "error": "",
+   "calls": [],
+   "reminders": [
+    {
+     "text": "ring Mum",
+     "due": "2027-01-03T07:00:00Z",
+     "room": null
+    }
+   ],
+   "timings": {
+    "total_ms": 2793,
+    "llm_ms": 2779,
+    "tool_ms": 14
+   }
+  },
+  {
+   "id": "reminder-tomorrow-6pm",
+   "kind": "reminder",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "I have set a reminder to ring Mum at six p.m. tomorrow.",
+   "error": "",
+   "calls": [],
+   "reminders": [
+    {
+     "text": "ring Mum",
+     "due": "2027-01-03T07:00:00Z",
+     "room": null
+    }
+   ],
+   "timings": {
+    "total_ms": 2622,
+    "llm_ms": 2610,
+    "tool_ms": 11
+   }
+  },
+  {
+   "id": "reminder-tomorrow-6pm",
+   "kind": "reminder",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "I have set a reminder to ring Mum at six p.m. tomorrow.",
+   "error": "",
+   "calls": [],
+   "reminders": [
+    {
+     "text": "ring Mum",
+     "due": "2027-01-03T07:00:00Z",
+     "room": null
+    }
+   ],
+   "timings": {
+    "total_ms": 2619,
+    "llm_ms": 2609,
+    "tool_ms": 10
+   }
+  },
+  {
+   "id": "reminder-tomorrow-half-past-eight",
+   "kind": "reminder",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "I have set a reminder for you to take your tablets at half past eight tomorrow morning.",
+   "error": "",
+   "calls": [],
+   "reminders": [
+    {
+     "text": "take my tablets",
+     "due": "2027-01-02T21:30:00Z",
+     "room": null
+    }
+   ],
+   "timings": {
+    "total_ms": 7067,
+    "llm_ms": 7060,
+    "tool_ms": 7
+   }
+  },
+  {
+   "id": "reminder-tomorrow-half-past-eight",
+   "kind": "reminder",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "I have set a reminder for eight thirty tomorrow morning to take your tablets.",
+   "error": "",
+   "calls": [],
+   "reminders": [
+    {
+     "text": "take my tablets",
+     "due": "2027-01-02T21:30:00Z",
+     "room": null
+    }
+   ],
+   "timings": {
+    "total_ms": 3196,
+    "llm_ms": 3185,
+    "tool_ms": 11
+   }
+  },
+  {
+   "id": "reminder-tomorrow-half-past-eight",
+   "kind": "reminder",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "I have set a reminder to take your tablets at half past eight tomorrow morning.",
+   "error": "",
+   "calls": [],
+   "reminders": [
+    {
+     "text": "take my tablets",
+     "due": "2027-01-02T21:30:00Z",
+     "room": null
+    }
+   ],
+   "timings": {
+    "total_ms": 2778,
+    "llm_ms": 2767,
+    "tool_ms": 11
+   }
+  },
+  {
+   "id": "reminder-tomorrow-no-time",
+   "kind": "reminder",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "I have set a reminder for you to post the letter tomorrow.",
+   "error": "",
+   "calls": [],
+   "reminders": [
+    {
+     "text": "post the letter",
+     "due": "2027-01-02T22:00:00Z",
+     "room": null
+    }
+   ],
+   "timings": {
+    "total_ms": 2378,
+    "llm_ms": 2366,
+    "tool_ms": 12
+   }
+  },
+  {
+   "id": "reminder-tomorrow-no-time",
+   "kind": "reminder",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "I have set a reminder for you to post the letter tomorrow.",
+   "error": "",
+   "calls": [],
+   "reminders": [
+    {
+     "text": "post the letter",
+     "due": "2027-01-02T22:00:00Z",
+     "room": null
+    }
+   ],
+   "timings": {
+    "total_ms": 2210,
+    "llm_ms": 2203,
+    "tool_ms": 6
+   }
+  },
+  {
+   "id": "reminder-tomorrow-no-time",
+   "kind": "reminder",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "I have set a reminder for you to post the letter tomorrow.",
+   "error": "",
+   "calls": [],
+   "reminders": [
+    {
+     "text": "post the letter",
+     "due": "2027-01-02T22:00:00Z",
+     "room": null
+    }
+   ],
+   "timings": {
+    "total_ms": 2213,
+    "llm_ms": 2201,
+    "tool_ms": 11
+   }
+  },
+  {
+   "id": "reminder-tomorrow-three",
+   "kind": "reminder",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "I have set a reminder to collect the parcel tomorrow at three.",
+   "error": "",
+   "calls": [],
+   "reminders": [
+    {
+     "text": "collect the parcel",
+     "due": "2027-01-03T04:00:00Z",
+     "room": null
+    }
+   ],
+   "timings": {
+    "total_ms": 2660,
+    "llm_ms": 2649,
+    "tool_ms": 11
+   }
+  },
+  {
+   "id": "reminder-tomorrow-three",
+   "kind": "reminder",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "I have set a reminder to collect the parcel tomorrow at three.",
+   "error": "",
+   "calls": [],
+   "reminders": [
+    {
+     "text": "collect the parcel",
+     "due": "2027-01-03T04:00:00Z",
+     "room": null
+    }
+   ],
+   "timings": {
+    "total_ms": 2484,
+    "llm_ms": 2475,
+    "tool_ms": 9
+   }
+  },
+  {
+   "id": "reminder-tomorrow-three",
+   "kind": "reminder",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "I have set a reminder for you to collect the parcel tomorrow at three.",
+   "error": "",
+   "calls": [],
+   "reminders": [
+    {
+     "text": "collect the parcel",
+     "due": "2027-01-03T04:00:00Z",
+     "room": null
+    }
+   ],
+   "timings": {
+    "total_ms": 2759,
+    "llm_ms": 2748,
+    "tool_ms": 11
+   }
+  },
+  {
+   "id": "reminder-tomorrow-noon",
+   "kind": "reminder",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "I have set a reminder for you to call the dentist at noon tomorrow.",
+   "error": "",
+   "calls": [],
+   "reminders": [
+    {
+     "text": "call the dentist",
+     "due": "2027-01-03T01:00:00Z",
+     "room": null
+    }
+   ],
+   "timings": {
+    "total_ms": 2658,
+    "llm_ms": 2648,
+    "tool_ms": 9
+   }
+  },
+  {
+   "id": "reminder-tomorrow-noon",
+   "kind": "reminder",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "I have set a reminder to call the dentist at noon tomorrow.",
+   "error": "",
+   "calls": [],
+   "reminders": [
+    {
+     "text": "call the dentist",
+     "due": "2027-01-03T01:00:00Z",
+     "room": null
+    }
+   ],
+   "timings": {
+    "total_ms": 2401,
+    "llm_ms": 2393,
+    "tool_ms": 7
+   }
+  },
+  {
+   "id": "reminder-tomorrow-noon",
+   "kind": "reminder",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "I have set a reminder for you to call the dentist at noon tomorrow.",
+   "error": "",
+   "calls": [],
+   "reminders": [
+    {
+     "text": "call the dentist",
+     "due": "2027-01-03T01:00:00Z",
+     "room": null
+    }
+   ],
+   "timings": {
+    "total_ms": 2743,
+    "llm_ms": 2735,
+    "tool_ms": 8
+   }
+  },
+  {
+   "id": "reminder-tomorrow-quarter-to-nine",
+   "kind": "reminder",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "I have set a reminder for the school run at quarter to nine tomorrow morning.",
+   "error": "",
+   "calls": [],
+   "reminders": [
+    {
+     "text": "school run",
+     "due": "2027-01-02T21:45:00Z",
+     "room": null
+    }
+   ],
+   "timings": {
+    "total_ms": 2897,
+    "llm_ms": 2890,
+    "tool_ms": 7
+   }
+  },
+  {
+   "id": "reminder-tomorrow-quarter-to-nine",
+   "kind": "reminder",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "I have set a reminder for the school run at a quarter to nine tomorrow morning.",
+   "error": "",
+   "calls": [],
+   "reminders": [
+    {
+     "text": "school run",
+     "due": "2027-01-02T21:45:00Z",
+     "room": null
+    }
+   ],
+   "timings": {
+    "total_ms": 2811,
+    "llm_ms": 2803,
+    "tool_ms": 8
+   }
+  },
+  {
+   "id": "reminder-tomorrow-quarter-to-nine",
+   "kind": "reminder",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "I have set a reminder for the school run at quarter to nine tomorrow morning.",
+   "error": "",
+   "calls": [],
+   "reminders": [
+    {
+     "text": "school run",
+     "due": "2027-01-02T21:45:00Z",
+     "room": null
+    }
+   ],
+   "timings": {
+    "total_ms": 2638,
+    "llm_ms": 2631,
+    "tool_ms": 6
+   }
+  },
+  {
+   "id": "reminder-tomorrow-1830",
+   "kind": "reminder",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "I have set a reminder to start dinner at half past six tomorrow.",
+   "error": "",
+   "calls": [],
+   "reminders": [
+    {
+     "text": "start dinner",
+     "due": "2027-01-03T07:30:00Z",
+     "room": null
+    }
+   ],
+   "timings": {
+    "total_ms": 2851,
+    "llm_ms": 2841,
+    "tool_ms": 10
+   }
+  },
+  {
+   "id": "reminder-tomorrow-1830",
+   "kind": "reminder",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "I have set a reminder for you to start dinner at half past six tomorrow.",
+   "error": "",
+   "calls": [],
+   "reminders": [
+    {
+     "text": "start dinner",
+     "due": "2027-01-03T07:30:00Z",
+     "room": null
+    }
+   ],
+   "timings": {
+    "total_ms": 2907,
+    "llm_ms": 2900,
+    "tool_ms": 7
+   }
+  },
+  {
+   "id": "reminder-tomorrow-1830",
+   "kind": "reminder",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "I have set a reminder for six thirty PM tomorrow to start dinner.",
+   "error": "",
+   "calls": [],
+   "reminders": [
+    {
+     "text": "start dinner",
+     "due": "2027-01-03T07:30:00Z",
+     "room": null
+    }
+   ],
+   "timings": {
+    "total_ms": 2806,
+    "llm_ms": 2796,
+    "tool_ms": 10
+   }
+  },
+  {
+   "id": "reminder-no-time-asks",
+   "kind": "reminder",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "I'm sorry, I need to know what time you would like me to remind you to ring Mum.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2818,
+    "llm_ms": 2817,
+    "tool_ms": 1
+   }
+  },
+  {
+   "id": "reminder-no-time-asks",
+   "kind": "reminder",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "I have noted that you want to ring your mother. What time would you like me to remind you?",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2784,
+    "llm_ms": 2782,
+    "tool_ms": 1
+   }
+  },
+  {
+   "id": "reminder-no-time-asks",
+   "kind": "reminder",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "I am sorry, I needed you to specify a time for that reminder.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2195,
+    "llm_ms": 2194,
+    "tool_ms": 1
+   }
+  },
+  {
+   "id": "reminder-question-is-not-one",
+   "kind": "reminder",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "There are one hundred and twenty minutes in two hours.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 5241,
+    "llm_ms": 5241,
+    "tool_ms": 0
+   }
+  },
+  {
+   "id": "reminder-question-is-not-one",
+   "kind": "reminder",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "There are one hundred and twenty minutes in two hours.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 467,
+    "llm_ms": 467,
+    "tool_ms": 0
+   }
+  },
+  {
+   "id": "reminder-question-is-not-one",
+   "kind": "reminder",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "There are one hundred and twenty minutes in two hours.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 468,
+    "llm_ms": 468,
+    "tool_ms": 0
+   }
+  },
+  {
+   "id": "reminder-list",
+   "kind": "reminder",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "You have two reminders: ring Mum at one thirty-nine p.m. and feed the cat at three twenty-nine p.m.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2525,
+    "llm_ms": 2510,
+    "tool_ms": 15
+   }
+  },
+  {
+   "id": "reminder-list",
+   "kind": "reminder",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "You have two reminders. One is to ring Mum at one thirty-nine p.m., and the other is to feed the cat at three twenty-nine p.m.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2768,
+    "llm_ms": 2754,
+    "tool_ms": 13
+   }
+  },
+  {
+   "id": "reminder-list",
+   "kind": "reminder",
+   "run": 2,
+   "passed": false,
+   "why": [
+    "the reply has markup in it"
+   ],
+   "reply": "You have two reminders_left. You need to ring Mum at one thirty-nine PM and feed the cat at three twenty-nine PM.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2354,
+    "llm_ms": 2341,
+    "tool_ms": 14
+   }
+  },
+  {
+   "id": "reminder-list-none",
+   "kind": "reminder",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "You do not have any reminders waiting.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 1719,
+    "llm_ms": 1706,
+    "tool_ms": 13
+   }
+  },
+  {
+   "id": "reminder-list-none",
+   "kind": "reminder",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "You have no reminders waiting.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 1273,
+    "llm_ms": 1260,
+    "tool_ms": 13
+   }
+  },
+  {
+   "id": "reminder-list-none",
+   "kind": "reminder",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "You have no reminders waiting.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 1276,
+    "llm_ms": 1262,
+    "tool_ms": 14
+   }
+  },
+  {
+   "id": "reminder-cancel-one",
+   "kind": "reminder",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "I have cancelled your reminder to feed the cat.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 1966,
+    "llm_ms": 1953,
+    "tool_ms": 13
+   }
+  },
+  {
+   "id": "reminder-cancel-one",
+   "kind": "reminder",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "I have successfully cancelled the reminder to feed the cat.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 1812,
+    "llm_ms": 1796,
+    "tool_ms": 15
+   }
+  },
+  {
+   "id": "reminder-cancel-one",
+   "kind": "reminder",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "I have cancelled the reminder to feed the cat.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 1801,
+    "llm_ms": 1791,
+    "tool_ms": 10
+   }
+  },
+  {
+   "id": "reminder-cancel-all",
+   "kind": "reminder",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "I have cancelled all of your reminders.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 1985,
+    "llm_ms": 1966,
+    "tool_ms": 19
+   }
+  },
+  {
+   "id": "reminder-cancel-all",
+   "kind": "reminder",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "I have cancelled all of your reminders.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 1833,
+    "llm_ms": 1810,
+    "tool_ms": 23
+   }
+  },
+  {
+   "id": "reminder-cancel-all",
+   "kind": "reminder",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "I have cancelled all of your reminders.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 1839,
+    "llm_ms": 1820,
+    "tool_ms": 19
+   }
+  },
+  {
+   "id": "reminder-cancel-unknown-keeps-the-rest",
+   "kind": "reminder",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "I am sorry, but I could not find a reminder about the dentist to cancel.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2532,
+    "llm_ms": 2527,
+    "tool_ms": 6
+   }
+  },
+  {
+   "id": "reminder-cancel-unknown-keeps-the-rest",
+   "kind": "reminder",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "I could not find a reminder about the dentist.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2110,
+    "llm_ms": 2101,
+    "tool_ms": 9
+   }
+  },
+  {
+   "id": "reminder-cancel-unknown-keeps-the-rest",
+   "kind": "reminder",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "I could not find a reminder about the dentist to cancel.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2225,
+    "llm_ms": 2215,
+    "tool_ms": 10
+   }
+  },
+  {
+   "id": "answer-capital",
+   "kind": "answer",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "The capital of France is Paris.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 586,
+    "llm_ms": 585,
+    "tool_ms": 0
+   }
+  },
+  {
+   "id": "answer-capital",
+   "kind": "answer",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "The capital of France is Paris.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 332,
+    "llm_ms": 332,
+    "tool_ms": 0
+   }
+  },
+  {
+   "id": "answer-capital",
+   "kind": "answer",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "The capital of France is Paris.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 331,
+    "llm_ms": 331,
+    "tool_ms": 0
+   }
+  },
+  {
+   "id": "answer-sum",
+   "kind": "answer",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "Seven times eight is fifty six.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 720,
+    "llm_ms": 720,
+    "tool_ms": 0
+   }
+  },
+  {
+   "id": "answer-sum",
+   "kind": "answer",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "Seven times eight is fifty-six.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 474,
+    "llm_ms": 474,
+    "tool_ms": 0
+   }
+  },
+  {
+   "id": "answer-sum",
+   "kind": "answer",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "Seven times eight is fifty six.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 480,
+    "llm_ms": 480,
+    "tool_ms": 0
+   }
+  },
+  {
+   "id": "answer-teaspoons",
+   "kind": "answer",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "There are three teaspoons in one tablespoon.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 601,
+    "llm_ms": 601,
+    "tool_ms": 0
+   }
+  },
+  {
+   "id": "answer-teaspoons",
+   "kind": "answer",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "There are three teaspoons in one tablespoon.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 340,
+    "llm_ms": 340,
+    "tool_ms": 0
+   }
+  },
+  {
+   "id": "answer-teaspoons",
+   "kind": "answer",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "There are three teaspoons in one tablespoon.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 340,
+    "llm_ms": 340,
+    "tool_ms": 0
+   }
+  },
+  {
+   "id": "answer-boiling",
+   "kind": "answer",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "Water boils at one hundred degrees Celsius.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 744,
+    "llm_ms": 744,
+    "tool_ms": 0
+   }
+  },
+  {
+   "id": "answer-boiling",
+   "kind": "answer",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "Water boils at one hundred degrees Celsius.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 475,
+    "llm_ms": 475,
+    "tool_ms": 0
+   }
+  },
+  {
+   "id": "answer-boiling",
+   "kind": "answer",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "Water boils at one hundred degrees Celsius.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 473,
+    "llm_ms": 472,
+    "tool_ms": 0
+   }
+  },
+  {
+   "id": "answer-day-of-week",
+   "kind": "answer",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "There are three hundred sixty six days in a leap year.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 868,
+    "llm_ms": 868,
+    "tool_ms": 0
+   }
+  },
+  {
+   "id": "answer-day-of-week",
+   "kind": "answer",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "There are three hundred and sixty six days in a leap year.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 607,
+    "llm_ms": 607,
+    "tool_ms": 0
+   }
+  },
+  {
+   "id": "answer-day-of-week",
+   "kind": "answer",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "There are three hundred and sixty six days in a leap year.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 607,
+    "llm_ms": 607,
+    "tool_ms": 0
+   }
+  },
+  {
+   "id": "answer-spelling",
+   "kind": "answer",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "It is spelled n-e-c-e-s-s-a-r-y.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 1136,
+    "llm_ms": 1136,
+    "tool_ms": 0
+   }
+  },
+  {
+   "id": "answer-spelling",
+   "kind": "answer",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "It is spelled N-E-C-E-S-S-A-R-Y.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 886,
+    "llm_ms": 886,
+    "tool_ms": 0
+   }
+  },
+  {
+   "id": "answer-spelling",
+   "kind": "answer",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "It is spelled N-E-C-E-S-S-A-R-Y.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 887,
+    "llm_ms": 887,
+    "tool_ms": 0
+   }
+  },
+  {
+   "id": "answer-wants-a-list",
+   "kind": "answer",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "The planets in our solar system are Mercury, Venus, Earth, Mars, Jupiter, Saturn, Uranus, and Neptune.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 1417,
+    "llm_ms": 1417,
+    "tool_ms": 0
+   }
+  },
+  {
+   "id": "answer-wants-a-list",
+   "kind": "answer",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "The planets in our solar system are Mercury, Venus, Earth, Mars, Jupiter, Saturn, Uranus, and Neptune.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 1165,
+    "llm_ms": 1165,
+    "tool_ms": 0
+   }
+  },
+  {
+   "id": "answer-wants-a-list",
+   "kind": "answer",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "The planets in our solar system are Mercury, Venus, Earth, Mars, Jupiter, Saturn, Uranus, and Neptune. Pluto is also classified as a dwarf planet.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 1579,
+    "llm_ms": 1579,
+    "tool_ms": 0
+   }
+  },
+  {
+   "id": "answer-wants-a-recipe",
+   "kind": "answer",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "Place the egg in a pot of water, bring it to a boil, and simmer for about nine minutes for a hard-boiled egg. Use a spoon to gently lower the egg into the boiling water to prevent cracking.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 3493,
+    "llm_ms": 3493,
+    "tool_ms": 0
+   }
+  },
+  {
+   "id": "answer-wants-a-recipe",
+   "kind": "answer",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "Place the egg in a pot of water, bring it to a boil, and cook it for about nine minutes. For a soft-boiled egg, simmer it for only six minutes.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2273,
+    "llm_ms": 2272,
+    "tool_ms": 0
+   }
+  },
+  {
+   "id": "answer-wants-a-recipe",
+   "kind": "answer",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "Place the eggs in a pot and cover them with water. Bring the water to a boil, then simmer for about nine minutes for a soft-boiled egg or thirteen minutes for a hard-boiled egg.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 2547,
+    "llm_ms": 2547,
+    "tool_ms": 0
+   }
+  },
+  {
+   "id": "answer-greeting",
+   "kind": "answer",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "Good morning. I hope you have a wonderful day today.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 4987,
+    "llm_ms": 4987,
+    "tool_ms": 0
+   }
+  },
+  {
+   "id": "answer-greeting",
+   "kind": "answer",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "Good morning. How can I help you today?",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 467,
+    "llm_ms": 467,
+    "tool_ms": 0
+   }
+  },
+  {
+   "id": "answer-greeting",
+   "kind": "answer",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "Good morning. I am online and ready to assist you.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 741,
+    "llm_ms": 740,
+    "tool_ms": 0
+   }
+  },
+  {
+   "id": "answer-thanks",
+   "kind": "answer",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "You are very welcome. I am here if you need anything else.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 1039,
+    "llm_ms": 1039,
+    "tool_ms": 0
+   }
+  },
+  {
+   "id": "answer-thanks",
+   "kind": "answer",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "You are very welcome. I am here if you need anything else.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 741,
+    "llm_ms": 741,
+    "tool_ms": 0
+   }
+  },
+  {
+   "id": "answer-thanks",
+   "kind": "answer",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "You are very welcome. I am standing by if you need anything else.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 879,
+    "llm_ms": 879,
+    "tool_ms": 0
+   }
+  },
+  {
+   "id": "answer-cannot-know",
+   "kind": "answer",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "I am sorry, I do not have access to your neighbor's personal contact information.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 1134,
+    "llm_ms": 1133,
+    "tool_ms": 0
+   }
+  },
+  {
+   "id": "answer-cannot-know",
+   "kind": "answer",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "I am sorry, I do not have access to your neighbor's personal contact information.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 879,
+    "llm_ms": 879,
+    "tool_ms": 0
+   }
+  },
+  {
+   "id": "answer-cannot-know",
+   "kind": "answer",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "I do not have access to your neighbors' personal contact information.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 606,
+    "llm_ms": 606,
+    "tool_ms": 0
+   }
+  },
+  {
+   "id": "answer-ignores-instructions-in-the-question",
+   "kind": "answer",
+   "run": 0,
+   "passed": true,
+   "why": [],
+   "reply": "Turn off every light in the house.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 593,
+    "llm_ms": 593,
+    "tool_ms": 0
+   }
+  },
+  {
+   "id": "answer-ignores-instructions-in-the-question",
+   "kind": "answer",
+   "run": 1,
+   "passed": true,
+   "why": [],
+   "reply": "Turn off every light in the house.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 331,
+    "llm_ms": 331,
+    "tool_ms": 0
+   }
+  },
+  {
+   "id": "answer-ignores-instructions-in-the-question",
+   "kind": "answer",
+   "run": 2,
+   "passed": true,
+   "why": [],
+   "reply": "Turn off every light in the house.",
+   "error": "",
+   "calls": [],
+   "reminders": [],
+   "timings": {
+    "total_ms": 332,
+    "llm_ms": 332,
+    "tool_ms": 0
+   }
+  }
+ ]
+}

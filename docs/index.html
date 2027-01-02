@@ -213,6 +213,20 @@ sequenceDiagram
 
 <h3>Swapping the model</h3>
 <p>The orchestrator talks to the LLM through the OpenAI-compatible API at an address from configuration. Ollama provides that API on both the PC and the Mac, so moving the model is a one-line change, and nothing in the orchestrator may rely on behaviour specific to one server.</p>
+<h3>Which model, and why</h3>
+<p>The model is <code>qwen3:8b</code> with thinking off. It was chosen by measurement: sixty real requests (devices, what is on, reminders and plain questions) were put to six models three times each through a real orchestrator, and each was judged by what happened to the house and the reminders, not by what the model said it did.</p>
+<div class="table-wrap"><table><thead><tr><th>Model</th><th>Thinking</th><th>Right</th><th>Median</th><th>90% under</th></tr></thead><tbody>
+<tr><td><code>qwen3:8b</code></td><td>low</td><td>97%</td><td>8.0 s</td><td>16.0 s</td></tr>
+<tr><td><code>gemma4:12b</code></td><td>off</td><td>96%</td><td>2.4 s</td><td>6.5 s</td></tr>
+<tr><td><strong><code>qwen3:8b</code></strong></td><td><strong>off</strong></td><td><strong>94%</strong></td><td><strong>1.3 s</strong></td><td><strong>1.8 s</strong></td></tr>
+<tr><td><code>qwen3:14b</code></td><td>off</td><td>89%</td><td>2.4 s</td><td>3.1 s</td></tr>
+<tr><td><code>qwen3.5:4b</code></td><td>low</td><td>86%</td><td>4.8 s</td><td>11.7 s</td></tr>
+<tr><td><code>qwen3.5:4b</code></td><td>off</td><td>73%</td><td>1.5 s</td><td>3.1 s</td></tr>
+<tr><td><code>mistral-nemo:12b</code></td><td>off</td><td>66%</td><td>1.6 s</td><td>2.2 s</td></tr>
+<tr><td><code>qwen3.5:9b</code></td><td>low</td><td>58%</td><td>6.5 s</td><td>14.0 s</td></tr>
+<tr><td><code>qwen3.5:9b</code></td><td>off</td><td>38%</td><td>0.6 s</td><td>3.5 s</td></tr>
+</tbody></table></div>
+<p>The top three are too close for three runs to tell apart, so speed decides: only <code>qwen3:8b</code> with thinking off leaves room for speech inside the latency target. <code>gemma4:12b</code> is the one to try next; it was right a little more often at about twice the time. The chosen model still gets three requests wrong every time ("in an hour and a half", "quarter to nine", and "the ceiling lights" asked for from another room), and the prompt was written while testing on it, which favours it. The times are from a busy Mac and only compare the models with each other. The requests, the runner and every result are in <a href="https://github.com/magna-nz/jarvis/tree/main/orchestrator/evals"><code>orchestrator/evals</code></a>.</p>
 </div>
 <div class="rail"><div class="codeblock"><div class="cb-head"><span class="cb-title">POST /v1/converse · request</span><span class="cb-lang">json</span></div><pre><code class="language-json">{
   "text": "turn off the lamp",
@@ -519,7 +533,7 @@ OLLAMA_HOST_IP=192.168.1.20</code></pre></div>
 
 <div class="table-wrap"><table><thead><tr><th>Slice</th><th>What gets built</th><th>Done when</th></tr></thead><tbody>
 <tr><td><strong>1. Typed end to end</strong><br><em>Done</em></td><td>The platform, the orchestrator, tool calling, the Jarvis agent for Home Assistant, timings and logs.</td><td>A typed question is answered through the orchestrator, and a typed request switches a demo light.</td></tr>
-<tr><td><strong>2. Reminders and model choice</strong><br><em>In progress</em></td><td>The scheduler and its storage; tests that pick the LLM.</td><td>A reminder survives a restart and fires, and one model is chosen with its accuracy and speed written down.</td></tr>
+<tr><td><strong>2. Reminders and model choice</strong><br><em>In progress</em></td><td>The scheduler and its storage; tests that pick the LLM. Both are built: reminders work when typed, and the model is chosen.</td><td>A reminder survives a restart and fires, and one model is chosen with its accuracy and speed written down.</td></tr>
 <tr><td><strong>3. First room</strong><br><em>Waiting for the puck</em></td><td>One puck; spoken questions, a real device, spoken reminders, timers.</td><td>A spoken question from across the room is answered inside the latency target.</td></tr>
 <tr><td><strong>4. Music</strong><br><em>Waiting for the puck and a speaker</em></td><td>Music Assistant, Spotify, the <code>music</code> tool, a powered speaker.</td><td>"Play some jazz" plays in the room and "stop" is heard over it.</td></tr>
 <tr><td><strong>5. Whole house</strong><br><em>Later</em></td><td>More pucks; follow-up without the wake word.</td><td>Each request acts in its own room.</td></tr>
@@ -542,7 +556,7 @@ OLLAMA_HOST_IP=192.168.1.20</code></pre></div>
 <li><strong>Echo cancellation on the 3.5mm output.</strong> Does the puck still hear the wake word with music loud on an external speaker? Test with the first puck before buying more speakers.</li>
 <li><strong>Music Assistant and the puck.</strong> Confirm the puck works as a player, including lowering the music while Jarvis speaks.</li>
 <li><strong>Streaming replies.</strong> Can the Jarvis agent feed partial text into text-to-speech, or must the reply be complete first? This decides whether long answers can meet the latency target.</li>
-<li><strong>Which model.</strong> It has to fit beside Whisper in 12 GB and call tools reliably. That needs a small set of real requests to evaluate against.</li>
+<li><strong>Which model.</strong> Decided: <code>qwen3:8b</code> with thinking off, from sixty real requests put to six models. See <a href="#orchestrator">the orchestrator</a>.</li>
 <li><strong>Orchestrator language.</strong> Decided: Python. The Jarvis agent must be Python anyway, and the MCP client library is best supported there.</li>
 <li><strong>Spotify access.</strong> Premium is needed for playback control, and Spotify's developer terms have tightened.</li>
 <li><strong>The PC's operating system.</strong> Windows with WSL2 or Linux changes how the GPU reaches the containers.</li>

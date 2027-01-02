@@ -433,6 +433,20 @@ args = ["run", "python", "tests/fake_tool_server.py"]
 
 Then ask it to "turn on the lamp" with a `room`, or "what is today's password".
 
+## Choosing the model
+
+[evals/](evals/README.md) holds sixty real requests and a runner that puts
+them to any model through a real orchestrator, judging each answer by what
+happened to the house and the reminders. [evals/RESULTS.md](evals/RESULTS.md)
+is the table it writes.
+
+```bash
+uv run python -m evals.run --model qwen3:8b --runs 3
+```
+
+Run it before changing `LLM_MODEL`, and after a change to the prompt that is
+meant to help every model.
+
 ## Tests
 
 ```bash
