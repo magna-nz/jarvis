@@ -14,6 +14,7 @@ serves under that name. Run from the orchestrator directory.
 
 import argparse
 import json
+import math
 import re
 import statistics
 import sys
@@ -21,7 +22,7 @@ import tempfile
 import threading
 import time
 import tomllib
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -96,29 +97,50 @@ class Stack:
             uvicorn.Config(create_app(settings), host="127.0.0.1", port=port, log_level="warning")
         )
         self._thread = threading.Thread(target=self._server.run, daemon=True)
-        self.http = httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=180)
+        # Longer than a turn may take, so the service always answers first
+        # and nothing of one request is still running during the next.
+        self.http = httpx.Client(
+            base_url=f"http://127.0.0.1:{port}", timeout=settings.turn_timeout_seconds + 60
+        )
 
     def __enter__(self) -> "Stack":
+        try:
+            self._start()
+        except BaseException:
+            self.__exit__()
+            raise
+        return self
+
+    def _start(self) -> None:
         self._thread.start()
         deadline = time.monotonic() + 60
         wanted = {"home-assistant": "connected", "reminders": "connected"}
         while True:
-            try:
-                if self.http.get("/healthz").json()["tool_servers"] == wanted:
-                    break
-            except httpx.HTTPError:
-                pass
+            # Our own server, listening: an answer on the port is not enough,
+            # for another program may have taken it first.
+            if not self._thread.is_alive():
+                raise RuntimeError("the orchestrator stopped while starting")
+            if self._server.started:
+                try:
+                    if self.http.get("/healthz").json()["tool_servers"] == wanted:
+                        break
+                except httpx.HTTPError:
+                    pass
             if time.monotonic() > deadline:
                 raise RuntimeError("the orchestrator did not come up with both tool servers")
             time.sleep(0.2)
         # The devices' names are read in the background just after the start.
         time.sleep(3)
-        return self
 
     def __exit__(self, *_: object) -> None:
         self.http.close()
         self._server.should_exit = True
-        self._thread.join(timeout=30)
+        if self._thread.is_alive():
+            self._thread.join(timeout=30)
+        if self._thread.is_alive():
+            # Still using its files: leave them for the system to clear.
+            print("the orchestrator did not stop; its files are left in place", file=sys.stderr)
+            return
         self._dir.cleanup()
 
     def set_house(self, start: str, given: dict[str, str]) -> None:
@@ -134,7 +156,11 @@ class Stack:
         """Sets the scene, asks once, and looks at what happened."""
         self.set_house(case.get("start", "on"), case.get("given_state", {}))
         for reminder in self.reminders("pending"):
-            self.http.delete(f"/v1/reminders/{reminder['id']}")
+            self.http.delete(f"/v1/reminders/{reminder['id']}").raise_for_status()
+        if left := self.reminders("pending"):
+            raise RuntimeError(f"reminders from the last request are still waiting: {left}")
+        if case.get("expect_reminder", {}).keys() & {"day", "hour", "next"}:
+            _clear_of_midnight()
         now = datetime.now().astimezone()
         for given in case.get("given_reminders", []):
             due = now.timestamp() + given["in_minutes"] * 60
@@ -144,9 +170,13 @@ class Stack:
             }
             self.http.post("/v1/reminders", json=body).raise_for_status()
         given_ids = frozenset(r["id"] for r in self.reminders("pending"))
+        # Everything there was before, so that only what this request made
+        # is new, whatever has become of it by the time we look.
+        old_ids = frozenset(r["id"] for r in self.reminders("all")) - given_ids
         calls_file = Path(f"{self.state}.calls")
         calls_file.unlink(missing_ok=True)
-        asked_at = datetime.now()
+        asked_at = datetime.now().astimezone()
+        started = time.monotonic()
         body = {"text": case["say"]}
         if case.get("room"):
             body["room"] = case["room"]
@@ -159,12 +189,24 @@ class Stack:
                 error = f"HTTP {response.status_code}"
         except httpx.HTTPError as problem:
             error = type(problem).__name__
+        if not timings:
+            # A request that failed still took its time.
+            timings = {"total_ms": int((time.monotonic() - started) * 1000)}
         house = {name: about["state"] for name, about in json.loads(self.state.read_text()).items()}
         calls = []
         if calls_file.exists():
             calls = [json.loads(line) for line in calls_file.read_text().splitlines()]
-        pending = self.reminders("pending")
-        return After(reply, house, pending, asked_at, error, given_ids, calls), timings
+        reminders = [r for r in self.reminders("all") if r["id"] not in old_ids]
+        return After(reply, house, reminders, asked_at, error, given_ids, calls), timings
+
+
+def _clear_of_midnight(margin_seconds: float = 300) -> None:
+    """Waits out the last minutes of the day: "tomorrow" asked just before
+    midnight and acted on just after it is a different day."""
+    now = datetime.now()
+    midnight = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    if (midnight - now).total_seconds() < margin_seconds:
+        time.sleep((midnight - now).total_seconds() + 1)
 
 
 def run_model(
@@ -194,7 +236,12 @@ def run_model(
                         # What the home tools were asked for, and the new reminders.
                         "calls": after.calls,
                         "reminders": [
-                            {"text": r["text"], "due": r["due"], "room": r["room"]}
+                            {
+                                "text": r["text"],
+                                "due": r["due"],
+                                "room": r["room"],
+                                "state": r["state"],
+                            }
                             for r in after.reminders
                             if r["id"] not in after.given_ids
                         ],
@@ -227,8 +274,9 @@ def summary(result: dict[str, Any]) -> dict[str, Any]:
         of_kind = [row for row in rows if kind in ("all", row["kind"])]
         out[kind] = (sum(row["passed"] for row in of_kind), len(of_kind))
     times = sorted(row["timings"]["total_ms"] for row in rows if row["timings"])
-    out["median_ms"] = int(statistics.median(times)) if times else None
-    out["p90_ms"] = times[int(len(times) * 0.9) - 1] if times else None
+    out["median_ms"] = round(statistics.median(times)) if times else None
+    # Nine in ten took this long or less.
+    out["p90_ms"] = times[math.ceil(len(times) * 0.9) - 1] if times else None
     # A request is reliable when every run of it passed.
     by_id: dict[str, list[bool]] = {}
     for row in rows:
@@ -287,6 +335,8 @@ def main() -> None:
         "(default: LLM_REASONING_EFFORT)",
     )
     args = parser.parse_args()
+    if args.runs < 1:
+        parser.error("--runs must be at least 1")
     results = HERE / "results"
     results.mkdir(exist_ok=True)
     for model in args.model:

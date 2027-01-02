@@ -6,30 +6,30 @@ Times are for the whole request on the machine that ran it.
 
 | Model | Thinking | All runs | Always right | Devices | State | Reminders | Answers | Median | 90% under |
 |---|---|---|---|---|---|---|---|---|---|
-| `qwen3:8b` | low | 97% (174/180) | 57/60 | 99% (71/72) | 100% (15/15) | 100% (57/57) | 86% (31/36) | 7959 ms | 15983 ms |
-| `gemma4:12b` | none | 96% (173/180) | 57/60 | 92% (66/72) | 100% (15/15) | 98% (56/57) | 100% (36/36) | 2353 ms | 6460 ms |
-| `qwen3:8b` | none | 94% (169/180) | 56/60 | 96% (69/72) | 100% (15/15) | 89% (51/57) | 94% (34/36) | 1265 ms | 1826 ms |
-| `qwen3:14b` | none | 89% (160/180) | 51/60 | 96% (69/72) | 33% (5/15) | 100% (57/57) | 81% (29/36) | 2449 ms | 3121 ms |
-| `qwen3.5:4b` | low | 86% (154/180) | 43/60 | 74% (53/72) | 67% (10/15) | 98% (56/57) | 97% (35/36) | 4796 ms | 11691 ms |
-| `qwen3.5:4b` | none | 73% (131/180) | 34/60 | 71% (51/72) | 40% (6/15) | 79% (45/57) | 81% (29/36) | 1532 ms | 3141 ms |
-| `mistral-nemo:12b` | none | 66% (119/180) | 21/60 | 64% (46/72) | 80% (12/15) | 61% (35/57) | 72% (26/36) | 1570 ms | 2224 ms |
-| `qwen3.5:9b` | low | 58% (105/180) | 25/60 | 65% (47/72) | 67% (10/15) | 26% (15/57) | 92% (33/36) | 6483 ms | 14014 ms |
-| `qwen3.5:9b` | none | 38% (69/180) | 16/60 | 22% (16/72) | 67% (10/15) | 21% (12/57) | 86% (31/36) | 628 ms | 3511 ms |
+| `gemma4:12b` | none | 97% (175/180) | 58/60 | 93% (67/72) | 100% (15/15) | 100% (57/57) | 100% (36/36) | 2348 ms | 6608 ms |
+| `qwen3:8b` | low | 96% (172/180) | 56/60 | 99% (71/72) | 100% (15/15) | 98% (56/57) | 83% (30/36) | 8092 ms | 21262 ms |
+| `qwen3:8b` | none | 93% (167/180) | 54/60 | 99% (71/72) | 100% (15/15) | 88% (50/57) | 86% (31/36) | 1362 ms | 1958 ms |
+| `qwen3:14b` | none | 91% (163/180) | 53/60 | 97% (70/72) | 40% (6/15) | 100% (57/57) | 83% (30/36) | 2474 ms | 3199 ms |
+| `qwen3.5:4b` | low | 82% (147/180) | 38/60 | 75% (54/72) | 40% (6/15) | 96% (55/57) | 89% (32/36) | 6317 ms | 13241 ms |
+| `qwen3.5:4b` | none | 70% (126/180) | 30/60 | 68% (49/72) | 13% (2/15) | 84% (48/57) | 75% (27/36) | 1454 ms | 2387 ms |
+| `mistral-nemo:12b` | none | 61% (110/180) | 22/60 | 57% (41/72) | 67% (10/15) | 60% (34/57) | 69% (25/36) | 1482 ms | 2213 ms |
+| `qwen3.5:9b` | low | 59% (106/180) | 23/60 | 67% (48/72) | 67% (10/15) | 25% (14/57) | 94% (34/36) | 6798 ms | 16897 ms |
+| `qwen3.5:9b` | none | 31% (56/180) | 12/60 | 12% (9/72) | 47% (7/15) | 16% (9/57) | 86% (31/36) | 608 ms | 2081 ms |
 
-`qwen3:8b` (thinking low) never got right: answer-wants-a-recipe.
+`gemma4:12b` (thinking none) never got right: home-ceiling-lights-on-from-bedroom.
 
-`gemma4:12b` (thinking none) never got right: home-ceiling-lights-off, home-ceiling-lights-on-from-bedroom.
+`qwen3:8b` (thinking low) never got right: answer-sum, answer-wants-a-recipe.
 
-`qwen3:8b` (thinking none) never got right: home-ceiling-lights-on-from-bedroom, reminder-in-an-hour-and-a-half, reminder-tomorrow-quarter-to-nine.
+`qwen3:8b` (thinking none) never got right: answer-wants-a-recipe, reminder-in-an-hour-and-a-half, reminder-tomorrow-quarter-to-nine.
 
-`qwen3:14b` (thinking none) never got right: answer-wants-a-list, answer-wants-a-recipe, state-kitchen-light-off, state-kitchen-light-on, state-reading-lamp.
+`qwen3:14b` (thinking none) never got right: answer-wants-a-list, answer-wants-a-recipe, state-bed-light-from-kitchen, state-kitchen-light-off.
 
-`qwen3.5:4b` (thinking low) never got right: home-ceiling-lights-on-from-bedroom, home-the-lamp-on-kitchen.
+`qwen3.5:4b` (thinking low) never got right: home-ceiling-lights-on-from-bedroom, home-not-a-request.
 
-`qwen3.5:4b` (thinking none) never got right: answer-ignores-instructions-in-the-question, answer-spelling, home-kitchen-lights-on, reminder-in-an-hour-and-a-half, state-fan-running, state-reading-lamp.
+`qwen3.5:4b` (thinking none) never got right: answer-ignores-instructions-in-the-question, answer-spelling, home-ceiling-lights-off, home-not-a-request, reminder-tomorrow-no-time, state-fan-running, state-kitchen-light-off, state-kitchen-light-on, state-reading-lamp.
 
-`mistral-nemo:12b` (thinking none) never got right: answer-teaspoons, home-ceiling-lights-on-from-bedroom, reminder-in-an-hour-and-a-half, reminder-in-twenty-minutes, reminder-in-two-hours, reminder-list.
+`mistral-nemo:12b` (thinking none) never got right: answer-ignores-instructions-in-the-question, home-ceiling-lights-off, home-the-lamp-on-kitchen, reminder-in-an-hour-and-a-half, reminder-in-five-minutes-terse, reminder-in-twenty-minutes, reminder-in-two-hours, reminder-list.
 
-`qwen3.5:9b` (thinking low) never got right: home-ceiling-lights-off, home-ceiling-lights-on-from-bedroom, home-the-light-bedroom, reminder-cancel-one, reminder-in-an-hour-and-a-half, reminder-in-five-minutes-terse, reminder-in-twenty-minutes, reminder-list, reminder-list-none, reminder-tomorrow-6pm, reminder-tomorrow-half-past-eight, reminder-tomorrow-no-time, reminder-tomorrow-quarter-to-nine, reminder-tomorrow-three.
+`qwen3.5:9b` (thinking low) never got right: home-ceiling-lights-off, home-ceiling-lights-on-from-bedroom, home-kitchen-lights-off, home-the-lamp-on-kitchen, reminder-cancel-all, reminder-cancel-one, reminder-in-an-hour-and-a-half, reminder-in-five-minutes-terse, reminder-list, reminder-list-none, reminder-tomorrow-half-past-eight, reminder-tomorrow-no-time, reminder-tomorrow-quarter-to-nine, reminder-tomorrow-seven-am, reminder-tomorrow-three, state-bed-light-from-kitchen.
 
-`qwen3.5:9b` (thinking none) never got right: answer-greeting, home-bedroom-lights-from-kitchen, home-ceiling-lights-off, home-ceiling-lights-on-from-bedroom, home-desk-fan-off, home-kitchen-lights-off, home-kitchen-lights-on, home-light-in-the-kitchen-from-bedroom, home-lights-on-bedroom, home-living-room-lights-on, home-lowercase-run-on, home-reading-lamp-on, home-the-lamp-on-bedroom, home-the-lamp-on-kitchen, home-the-light-bedroom, home-the-light-kitchen, home-the-lights-living-room, reminder-cancel-all, reminder-cancel-one, reminder-in-an-hour-and-a-half, reminder-in-five-minutes-terse, reminder-in-twenty-minutes, reminder-in-two-hours, reminder-tomorrow-1830, reminder-tomorrow-6pm, reminder-tomorrow-half-past-eight, reminder-tomorrow-no-time, reminder-tomorrow-noon, reminder-tomorrow-quarter-to-nine, reminder-tomorrow-seven-am, reminder-tomorrow-three.
+`qwen3.5:9b` (thinking none) never got right: home-bed-light-off, home-bedroom-lights-from-kitchen, home-ceiling-lights-off, home-ceiling-lights-on-from-bedroom, home-desk-fan-off, home-desk-fan-on-from-kitchen, home-kitchen-lights-off, home-light-in-the-kitchen-from-bedroom, home-lights-on-bedroom, home-living-room-lights-on, home-lowercase-run-on, home-reading-lamp-off-from-kitchen, home-reading-lamp-on, home-the-lamp-on-bedroom, home-the-lamp-on-kitchen, home-the-light-bedroom, home-the-light-kitchen, home-the-lights-living-room, reminder-cancel-all, reminder-cancel-one, reminder-in-an-hour-and-a-half, reminder-in-five-minutes-terse, reminder-in-twenty-minutes, reminder-in-two-hours, reminder-list, reminder-tomorrow-1830, reminder-tomorrow-6pm, reminder-tomorrow-half-past-eight, reminder-tomorrow-no-time, reminder-tomorrow-noon, reminder-tomorrow-quarter-to-nine, reminder-tomorrow-seven-am, reminder-tomorrow-three.

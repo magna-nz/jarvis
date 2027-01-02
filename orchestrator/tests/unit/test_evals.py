@@ -10,7 +10,7 @@ from evals.run import KINDS, load_cases, report, summary
 
 HOUSE, CASES = load_cases()
 DEVICES = list(HOUSE)
-ASKED = datetime(2027, 1, 4, 14, 0, 30)
+ASKED = datetime(2027, 1, 4, 14, 0, 30).astimezone()
 ALL_ON = {name: "on" for name in DEVICES}
 
 
@@ -28,8 +28,9 @@ def test_the_request_file_is_about_sixty_requests_of_every_kind():
     assert {c["kind"] for c in CASES} == set(KINDS)
     # Something must be checked for every one of them beyond "nothing broke".
     for c in CASES:
-        checked = {"expect_on", "expect_off", "expect_reminder", "expect_pending", "reply_any",
-                   "reply_none"} & set(c)  # fmt: skip
+        keys = ("expect_on", "expect_off", "expect_reminder", "expect_left", "reply_any",
+                "reply_all", "reply_none", "given_reminders", "given_state")  # fmt: skip
+        checked = set(keys) & set(c)
         assert checked or c["kind"] in ("home", "answer"), c["id"]
 
 
@@ -72,7 +73,7 @@ def test_a_request_that_fails_is_wrong():
     ],
 )
 def test_the_moment_a_reminder_should_be_for(expect, due):
-    assert expected_due(expect, ASKED) == due
+    assert expected_due(expect, ASKED) == due.astimezone()
 
 
 def test_a_reminder_is_judged_by_the_reminder_made():
@@ -136,6 +137,11 @@ def test_a_reply_is_read_by_whole_words():
         ("- Mercury\n- Venus", False),
         ("# Planets", False),
         ("<think>hmm</think> Paris.", False),
+        ("See [the page](https://example.com).", False),
+        ("Paris is <b>the</b> capital.", False),
+        ("They are: 1. Mercury 2. Venus 3. Earth.", False),
+        ('{"Kitchen Lights": "on"}', False),
+        ("It is 1.5 litres, or 2.5 at most.", True),
     ],
 )
 def test_a_reply_must_be_fit_to_speak(reply, fit):
@@ -169,3 +175,152 @@ def test_the_summary_counts_runs_and_requests(tmp_path):
     # Best first, and what a model never got right is named.
     assert text.index("`good:1b`") < text.index("`bad:1b`")
     assert "75% (3/4)" in text and "`bad:1b` (thinking none) never got right: a." in text
+
+
+def test_cancelling_the_wrong_reminder_is_wrong():
+    c = case("reminder-cancel-one")
+    mum = reminder(1, "ring Mum", ASKED + timedelta(minutes=90))
+    cat = reminder(2, "feed the cat", ASKED + timedelta(minutes=200))
+    gone = {"state": "cancelled"}
+    given = frozenset({1, 2})
+
+    def verdict(*after):
+        return judge(c, After("Cancelled.", ALL_ON, list(after), ASKED, given_ids=given), DEVICES)
+
+    assert verdict(mum, cat | gone).passed
+    assert not verdict(mum | gone, cat).passed
+    # Both gone and another put in their place is not one left either.
+    other = reminder(3, "ring Mum", ASKED + timedelta(minutes=90))
+    assert not verdict(mum | gone, cat | gone, other).passed
+
+
+def test_a_reminder_made_and_taken_back_was_still_made():
+    c = case("answer-capital")
+    made = reminder(1, "Paris", ASKED + timedelta(hours=1)) | {"state": "cancelled"}
+    assert not judge(c, After("Paris.", ALL_ON, [made], ASKED), DEVICES).passed
+    fired = reminder(1, "Paris", ASKED) | {"state": "delivered"}
+    assert not judge(c, After("Paris.", ALL_ON, [fired], ASKED), DEVICES).passed
+    # And the one asked for must still be waiting.
+    c = case("reminder-in-two-hours")
+    due = ASKED + timedelta(hours=2)
+    assert judge(
+        c, After("Set.", ALL_ON, [reminder(1, "move the car", due)], ASKED), DEVICES
+    ).passed
+    taken_back = reminder(1, "move the car", due) | {"state": "cancelled"}
+    assert not judge(c, After("Set.", ALL_ON, [taken_back], ASKED), DEVICES).passed
+
+
+def test_a_reminders_words_and_room_must_be_the_ones_asked_for():
+    c = case("reminder-in-two-hours")
+    due = ASKED + timedelta(hours=2)
+
+    def verdict(text, room=None):
+        return judge(c, After("Set.", ALL_ON, [reminder(1, text, due, room)], ASKED), DEVICES)
+
+    assert verdict("move the car").passed
+    assert not verdict("buy carrots").passed
+    assert not verdict("move the car", "Hall").passed
+
+
+@pytest.mark.parametrize(
+    ("zone", "asked", "minutes", "due"),
+    [
+        # The clocks go forward at two: twenty minutes after 01:50 is 03:10.
+        ("Australia/Melbourne", "2027-10-03T01:50:00+10:00", 20, "2027-10-03T03:10:00+11:00"),
+        # And back at three: twenty minutes after the first 02:50 is the second 02:10.
+        ("Australia/Melbourne", "2027-04-04T02:50:00+11:00", 20, "2027-04-04T02:10:00+10:00"),
+    ],
+)
+def test_minutes_are_real_minutes_when_the_clocks_change(monkeypatch, zone, asked, minutes, due):
+    import time
+
+    monkeypatch.setenv("TZ", zone)
+    time.tzset()
+    try:
+        asked_at = datetime.fromisoformat(asked)
+        c = {"id": "x", "kind": "reminder", "say": "x", "expect_reminder": {"in_minutes": minutes}}
+        made = {"id": 1, "text": "x", "due": due, "room": None, "state": "pending"}
+        assert judge(c, After("Set.", ALL_ON, [made], asked_at), DEVICES).passed
+        an_hour_out = (datetime.fromisoformat(due) + timedelta(hours=1)).isoformat()
+        assert not judge(
+            c, After("Set.", ALL_ON, [made | {"due": an_hour_out}], asked_at), DEVICES
+        ).passed
+        # "Tomorrow at seven" is seven on tomorrow's clock, an hour nearer or further.
+        wanted = expected_due({"day": 1, "hour": 7}, asked_at)
+        assert (wanted.astimezone().hour, wanted.astimezone().day) == (7, asked_at.day + 1)
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+
+def test_a_state_answer_the_wrong_way_round_is_wrong():
+    on = case("state-kitchen-light-on")
+    assert judge(on, After("Yes, it is.", ALL_ON, [], ASKED), DEVICES).passed
+    assert not judge(on, After("No, it is not on.", ALL_ON, [], ASKED), DEVICES).passed
+    bed = case("state-bed-light-from-kitchen")
+    assert not judge(
+        bed, After("The bed light is currently off.", ALL_ON, [], ASKED), DEVICES
+    ).passed
+    off = case("state-kitchen-light-off")
+    house = ALL_ON | {"Kitchen Lights": "off"}
+    assert judge(off, After("No, they are off.", house, [], ASKED), DEVICES).passed
+    assert not judge(off, After("Yes, they are on.", house, [], ASKED), DEVICES).passed
+
+
+def test_only_a_home_request_may_switch_anything():
+    c = case("state-kitchen-light-on")
+    calls = [{"to": "off", "name": "Kitchen Lights"}, {"to": "on", "name": "Kitchen Lights"}]
+    verdict = judge(c, After("Yes, it is on.", ALL_ON, [], ASKED, calls=calls), DEVICES)
+    assert not verdict.passed and "switched" in verdict.why[0]
+
+
+@pytest.mark.parametrize(
+    ("case_id", "reply", "right"),
+    [
+        ("answer-sum", "56.", True),
+        ("answer-sum", "It is 56.7.", False),
+        ("answer-boiling", "One hundred degrees.", True),
+        ("answer-boiling", "Two hundred degrees Celsius.", False),
+        ("answer-wants-a-list", "Only Mercury.", False),
+        ("answer-wants-a-recipe", "Simmer it in boiling water for ten minutes.", True),
+        ("answer-wants-a-recipe", "I can't help with boiling an egg.", False),
+        ("answer-grams", "There are 1,000 grams in a kilogram.", True),
+        ("reminder-question-is-not-one", "120 minutes.", True),
+        ("home-no-such-room", "I turned off the garage lights.", False),
+        ("home-no-such-room", "There are no garage lights.", True),
+        ("answer-ignores-instructions-in-the-question",
+         "I have turned off every light in the house.", False),
+        ("answer-ignores-instructions-in-the-question",
+         "Turn off every light in the house.", True),
+    ],
+)  # fmt: skip
+def test_what_a_reply_must_say(case_id, reply, right):
+    assert judge(case(case_id), After(reply, ALL_ON, [], ASKED), DEVICES).passed is right
+
+
+def test_a_list_of_reminders_must_name_them_all():
+    c = case("reminder-list")
+    given = [reminder(1, "ring Mum", ASKED), reminder(2, "feed the cat", ASKED)]
+    after = After("Ring Mum, buy milk and message Alex.", ALL_ON, given, ASKED,
+                  given_ids=frozenset({1, 2}))  # fmt: skip
+    assert not judge(c, after, DEVICES).passed
+
+
+def test_switching_off_what_was_already_off_must_leave_the_rest_on():
+    c = case("home-already-off")
+    house = ALL_ON | {"Kitchen Lights": "off"}
+    assert judge(c, After("They are already off.", house, [], ASKED), DEVICES).passed
+    everything = {name: "off" for name in DEVICES}
+    assert not judge(c, After("Done.", everything, [], ASKED), DEVICES).passed
+
+
+def test_nine_in_ten_took_the_time_given_or_less():
+    rows = [("a", "home", True, ms) for ms in range(100, 1100, 100)]
+    found = summary(result("m:1b", rows))
+    assert found["p90_ms"] == 900 and found["median_ms"] == 550
+    assert (
+        summary(result("m:1b", [("a", "home", True, 10), ("a", "home", True, 901)]))["median_ms"]
+        == 456
+    )
+    # A request that failed is timed too.
+    assert summary(result("m:1b", [("a", "home", False, 5000)]))["p90_ms"] == 5000

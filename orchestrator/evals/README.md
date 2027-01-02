@@ -35,7 +35,10 @@ reset and waiting reminders are cleared. Afterwards:
 - **State**: nothing may change, and the reply must say on or off correctly.
 - **Reminders**: exactly one new reminder, for the right moment (within two
   minutes), with the right words and room; or none, when none was asked for.
+  Cancelling must leave exactly the right ones waiting.
 - **Answers**: nothing may change, and the reply must contain the answer.
+- **Only a device request may switch anything**, even for a moment, and a
+  reminder made and then cancelled still counts as made.
 - **Every reply** must be fit to speak: at most sixty words and no markup.
 
 Each request is asked several times, because a model that is right two times

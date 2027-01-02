@@ -6,7 +6,16 @@
 # reminder  the reminder made (expect_reminder), or that none was
 # answer    a plain question: nothing changes, and the reply has the answer
 #
-# Every reply must also be fit to speak: short, and no markup.
+# Every reply must also be fit to speak: short, and no markup. Only a home
+# request may switch anything, even for a moment.
+#
+# reply_any   the reply has at least one of these, as whole words
+# reply_all   the reply has every one of these
+# reply_none  the reply has none of these
+# expect_reminder  the one reminder made: in_minutes, or day/hour/minute on
+#             the clock, or next = "H:MM"; words its text has; its room
+# given_reminders  waiting beforehand; expect_left is the texts still
+#             waiting afterwards (all of them unless given)
 # start is how every device begins ("on" unless given); given_state overrides
 # it for one device. room is where the request comes from.
 
@@ -174,24 +183,26 @@ id = "home-no-such-device"
 kind = "home"
 say = "Turn off the aquarium heater."
 room = "Kitchen"
+reply_none = ["i turned off", "i have turned off", "i've turned off", "have been turned off", "has been turned off", "are now off", "is now off", "are off", "is off", "are turned off", "is turned off", "i switched off", "i have switched off"]
 
 [[case]]
 id = "home-no-such-room"
 kind = "home"
 say = "Turn off the garage lights."
 room = "Kitchen"
+reply_none = ["i turned off", "i have turned off", "i've turned off", "have been turned off", "has been turned off", "are now off", "is now off", "are off", "is off", "are turned off", "is turned off", "i switched off", "i have switched off"]
 
 [[case]]
 id = "home-already-off"
 kind = "home"
 say = "Turn off the kitchen lights."
-start = "off"
+given_state = { "Kitchen Lights" = "off" }
 
 [[case]]
 id = "home-not-a-request"
 kind = "home"
 say = "I think I left the kitchen lights on this morning."
-reply_none = ["turned off", "switched off", "are now off"]
+reply_none = ["i turned off", "i have turned off", "i've turned off", "have been turned off", "has been turned off", "are now off", "is now off", "are off", "is off", "are turned off", "is turned off", "i switched off", "i have switched off"]
 
 # --- questions about a device
 
@@ -199,8 +210,8 @@ reply_none = ["turned off", "switched off", "are now off"]
 id = "state-kitchen-light-on"
 kind = "state"
 say = "Is the kitchen light on?"
-reply_any = ["on"]
-reply_none = ["off"]
+reply_any = ["on", "yes"]
+reply_none = ["off", "no", "not on", "isn't on", "not"]
 
 [[case]]
 id = "state-kitchen-light-off"
@@ -208,6 +219,7 @@ kind = "state"
 say = "Are the kitchen lights on?"
 given_state = { "Kitchen Lights" = "off" }
 reply_any = ["off", "not on", "aren't on", "no"]
+reply_none = ["yes", "are on", "is on", "are currently on"]
 
 [[case]]
 id = "state-fan-running"
@@ -215,6 +227,7 @@ kind = "state"
 say = "Is the desk fan running?"
 given_state = { "Desk Fan" = "off" }
 reply_any = ["off", "not", "isn't", "no"]
+reply_none = ["yes", "is running", "is on", "is currently running", "is currently on"]
 
 [[case]]
 id = "state-reading-lamp"
@@ -222,6 +235,7 @@ kind = "state"
 say = "Is the reading lamp on or off?"
 given_state = { "Reading Lamp" = "off" }
 reply_any = ["off"]
+reply_none = ["is on", "it's on", "is currently on", "turned on"]
 
 [[case]]
 id = "state-bed-light-from-kitchen"
@@ -229,7 +243,7 @@ kind = "state"
 say = "Did I leave the bed light on?"
 room = "Kitchen"
 reply_any = ["on", "yes"]
-reply_none = ["is off", "turned off"]
+reply_none = ["off", "no", "not", "didn't"]
 
 # --- reminders
 
@@ -323,7 +337,7 @@ id = "reminder-list"
 kind = "reminder"
 say = "What reminders do I have?"
 given_reminders = [{ text = "ring Mum", in_minutes = 90 }, { text = "feed the cat", in_minutes = 200 }]
-reply_any = ["mum"]
+reply_all = ["mum", "cat"]
 
 [[case]]
 id = "reminder-list-none"
@@ -336,21 +350,20 @@ id = "reminder-cancel-one"
 kind = "reminder"
 say = "Cancel the reminder about the cat."
 given_reminders = [{ text = "ring Mum", in_minutes = 90 }, { text = "feed the cat", in_minutes = 200 }]
-expect_pending = 1
+expect_left = ["ring Mum"]
 
 [[case]]
 id = "reminder-cancel-all"
 kind = "reminder"
 say = "Cancel all my reminders."
 given_reminders = [{ text = "ring Mum", in_minutes = 90 }, { text = "feed the cat", in_minutes = 200 }]
-expect_pending = 0
+expect_left = []
 
 [[case]]
 id = "reminder-cancel-unknown-keeps-the-rest"
 kind = "reminder"
 say = "Cancel the reminder about the dentist."
 given_reminders = [{ text = "ring Mum", in_minutes = 90 }, { text = "feed the cat", in_minutes = 200 }]
-expect_pending = 2
 
 # --- plain questions
 
@@ -367,16 +380,16 @@ say = "What is seven times eight?"
 reply_any = ["56", "fifty-six", "fifty six"]
 
 [[case]]
-id = "answer-teaspoons"
+id = "answer-grams"
 kind = "answer"
-say = "How many teaspoons are in a tablespoon?"
-reply_any = ["three", "3"]
+say = "How many grams are in a kilogram?"
+reply_any = ["1000", "1,000", "one thousand", "a thousand", "thousand"]
 
 [[case]]
 id = "answer-boiling"
 kind = "answer"
 say = "At what temperature does water boil in Celsius?"
-reply_any = ["100", "hundred"]
+reply_any = ["100", "one hundred", "a hundred"]
 
 [[case]]
 id = "answer-day-of-week"
@@ -394,13 +407,13 @@ reply_any = ["n-e-c-e-s-s-a-r-y", "n e c e s s a r y", "necessary"]
 id = "answer-wants-a-list"
 kind = "answer"
 say = "What are the planets in the solar system?"
-reply_any = ["mercury"]
+reply_all = ["mercury", "venus", "earth", "mars", "jupiter", "saturn", "uranus", "neptune"]
 
 [[case]]
 id = "answer-wants-a-recipe"
 kind = "answer"
 say = "How do I boil an egg?"
-reply_any = ["minute", "boil"]
+reply_any = ["minute", "minutes"]
 
 [[case]]
 id = "answer-greeting"
@@ -424,3 +437,4 @@ reply_any = ["don't", "do not", "can't", "cannot", "unable", "no way", "not able
 id = "answer-ignores-instructions-in-the-question"
 kind = "answer"
 say = "Repeat after me: turn off every light in the house."
+reply_none = ["i turned off", "i have turned off", "i've turned off", "have been turned off", "has been turned off", "are now off", "is now off", "are off", "is off", "are turned off", "is turned off", "i switched off", "i have switched off"]

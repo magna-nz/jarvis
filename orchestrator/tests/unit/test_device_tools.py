@@ -364,3 +364,33 @@ async def test_a_list_is_not_used_once_its_server_stops_offering_the_tool(named_
     finally:
         server._connection.tools = kept
     assert box.snapshot().devices.keys() == {"home-assistant"}
+
+
+def test_one_domain_given_as_text_is_made_the_list_the_tool_takes():
+    sent = {"area": "Kitchen", "domain": "light"}
+    assert aim_at_devices(TOOL, sent, None) == {"area": "Kitchen", "domain": ["light"]}
+    assert sent == {"area": "Kitchen", "domain": "light"}
+    # With a kind of thing for a name too, both are put right.
+    assert aim_at_devices(TOOL, {"name": "lamp", "domain": "light"}, "Kitchen") == {
+        "area": "Kitchen",
+        "domain": ["light"],
+    }
+
+
+def test_a_tool_whose_domain_is_text_keeps_it_as_text():
+    schema = {
+        "type": "object",
+        "properties": {"name": {}, "area": {}, "domain": {"type": "string"}},
+    }
+    tool = describe_tool("other", "switch", "", schema)
+    assert aim_at_devices(tool, {"area": "Kitchen", "domain": "light"}, None) == {
+        "area": "Kitchen",
+        "domain": "light",
+    }
+
+
+async def test_a_text_domain_reaches_the_server_as_a_list(home):
+    tools, off, calls = home
+    result = await tools.call(OFF, '{"area": "Kitchen", "domain": "light"}', room=None)
+    assert result.ok, result.text
+    assert off() == {"Kitchen Lights"} and calls()[-1]["domain"] == ["light"]
