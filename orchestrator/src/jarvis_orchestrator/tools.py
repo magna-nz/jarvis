@@ -998,7 +998,7 @@ class TurnTools:
             if area_given:
                 parsed = named_not_in(known, parsed, room=room)
             # The person named one device and the model asked for a room of them.
-            parsed = named_in_words(known, parsed, self.said)
+            parsed = named_in_words(known, parsed, self.said, room=room)
         worked, text = await server.call(tool, parsed)
         if not worked and isinstance(text, Refusal):
             # Only after the server answered: a call that timed out may

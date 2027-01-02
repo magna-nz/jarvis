@@ -384,11 +384,12 @@ in an area called Ceiling. When no area has that name and exactly one device
 of that kind has a name starting with it, the orchestrator names that device
 in the call. The same list puts right a call for the wrong room: "put the
 ceiling lights on", said in the bedroom, is sent as the lights in the
-Bedroom. When a call names no device and what was said holds the whole name
-of exactly one device of that kind, that device is called, wherever it is.
-A name that is only an area and a kind ("Kitchen Lights") does not count,
-and nothing is changed when it was said with "all", "except", "and" or the
-like. The list is not given to the LLM: measured, it made the model
+Bedroom. When a call names no device and is for the room the request came
+from, and what was said holds the whole name of exactly one device and
+nothing else but the words of asking for it ("turn", "the", "on",
+"please"), that device is called, wherever it is. Any other word leaves the
+call as it came: it may name another thing, a place, or what to leave
+alone. The list is not given to the LLM: measured, it made the model
 pick devices off the list for plain requests like "the lamp".
 
 ### 6.5 Music

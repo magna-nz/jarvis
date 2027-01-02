@@ -357,10 +357,11 @@ uv run jarvis ask --room Bedroom "turn off the light"
 - **A device named from a room with lights of its own.** "Put the ceiling
   lights on", said in the bedroom, is sometimes sent as the lights in the
   Bedroom. The turn's tools are told what was said, and when a call names
-  no device and the words hold the whole name of exactly one device of that
-  kind, the call names that device and no area. A name that is only an
-  area and a kind ("Kitchen Lights") does not count, and a request with
-  "all", "except", "and" or the like is left as the model sent it.
+  no device and is for the room the request came from, and the words hold
+  the whole name of exactly one device and nothing else but the words of
+  asking for it ("turn", "the", "on", "please"), the call names that device
+  and no area. Any other word ("except", "kitchen", "then", another
+  device) leaves the call as the model sent it.
   Measured on the evaluation's request: `gemma4:12b` 0 in 10 before and 10
   in 10 after; `qwen3:8b` 20 in 20 both ways on the day, having missed it
   in earlier runs.

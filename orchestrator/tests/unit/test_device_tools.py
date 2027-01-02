@@ -358,6 +358,26 @@ async def test_without_what_was_said_the_room_is_what_is_called(named_home):
     assert off() == {"Bed Light"}
 
 
+async def test_what_was_said_reaches_the_tools_through_a_whole_turn(named_home):
+    """The model sends exactly the call it sends when it gets this wrong."""
+    from jarvis_orchestrator.sessions import SessionStore
+    from jarvis_orchestrator.turn import Orchestrator
+    from tests.fakes import FakeLLM
+
+    box, _, off, calls = named_home
+    asked = '{"area": "Bedroom", "domain": ["light"]}'
+    llm = FakeLLM([(OFF, asked)], "Done.", [(OFF, asked)], "Done.")
+    jarvis = Orchestrator(
+        llm, SessionStore(idle_seconds=300, max_exchanges=10, max_count=100), tools=box
+    )
+    await jarvis.converse("Turn off the ceiling lights.", room="Bedroom")
+    assert off() == {"Ceiling Lights"}
+    # The next turn is heard for itself: nothing is left over from the last.
+    await jarvis.converse("Turn off the lights.", room="Bedroom")
+    assert off() == {"Ceiling Lights", "Bed Light"}
+    assert [call["name"] for call in calls()] == ["Ceiling Lights", None]
+
+
 async def test_one_servers_names_are_not_used_on_another(named_home):
     import dataclasses
 

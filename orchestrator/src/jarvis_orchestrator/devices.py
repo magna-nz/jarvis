@@ -206,84 +206,130 @@ _KINDS = frozenset(
         "our",
     ]
 )
-# Said with any of these, a name may be what to leave alone, or one of many.
-_NOT_ONLY = frozenset(
+# Every word that may stand round a device's name in a request for that
+# device and nothing else. Any other word and the call is left alone: it
+# may name another thing, a place, or what to leave as it is.
+_AROUND = frozenset(
     [
-        "all",
-        "every",
-        "everything",
-        "each",
-        "both",
-        "except",
-        "but",
-        "not",
-        "apart",
-        "other",
-        "others",
-        "than",
-        "without",
+        "turn",
+        "switch",
+        "put",
+        "flick",
+        "set",
+        "dim",
+        "brighten",
+        "on",
+        "off",
+        "up",
+        "down",
+        "to",
+        "the",
+        "my",
+        "our",
+        "please",
+        "can",
+        "could",
+        "would",
+        "will",
+        "you",
+        "jarvis",
+        "hey",
+        "ok",
+        "okay",
+        "now",
+        "for",
+        "me",
+        "go",
+        "ahead",
         "and",
-        "also",
-        "too",
-        "rest",
-        "else",
-        "either",
-        "neither",
-        "or",
+        "just",
+        "a",
+        "bit",
+        "little",
+        "is",
+        "are",
+        "it",
+        "them",
+        "at",
+        "percent",
+        "back",
+        "again",
+        "i",
+        "want",
+        "need",
+        "like",
+        "id",
+        "we",
+        "us",
+        "lets",
+        "have",
+        "thanks",
+        "thank",
     ]
 )
+# Longer than this is not a plain request for one thing.
+_MAX_SAID = 200
 
 
 def _words(text: str) -> str:
     """Folded, with anything that is not a letter or a figure made a space,
     and a space at each end: so that one can be looked for in another by
     whole words."""
-    return " " + " ".join(re.sub(r"[^\w]|_", " ", text.casefold()).split()) + " "
+    return " " + " ".join(re.sub(r"[^\w]|_", " ", text.casefold().replace("'", "")).split()) + " "
 
 
 def named_in_words(
-    devices: Sequence[Device], arguments: dict[str, Any], said: str | None
+    devices: Sequence[Device],
+    arguments: dict[str, Any],
+    said: str | None,
+    *,
+    room: str | None = None,
 ) -> dict[str, Any]:
-    """Puts right a call for the things of a kind in an area, when the
-    person named one device: "put the ceiling lights on", said in the
-    bedroom, sent as the lights in the Bedroom.
+    """Puts right a call for the things of a kind where the person is, when
+    they named one device: "put the ceiling lights on", said in the bedroom,
+    sent as the lights in the Bedroom.
 
-    Only when there is one thing it can be: the call names no device, it
-    says which kind, and what was said holds the whole name of exactly one
-    device of that kind. The name must have a word of its own: "Bedroom
-    Light" is an area and a kind, and "the bedroom light" is left to mean
-    what the model took it to mean. Said with "all", "except", "and" or the
-    like, nothing is changed. The call then names that device and no area:
-    it may be in another room.
+    Only when there is one thing it can be. The call names no device, says
+    which kind, and gives no area or the room the request came from. What
+    was said holds the whole name of exactly one device of that kind, and
+    nothing else but the words of asking for it: any other word may name
+    another thing, a place, or what to leave alone, and the call is left as
+    it came. A name made only of words for a kind ("Lamp") does not count.
+    The call then names that device and no area: it may be in another room.
     """
     if not devices or not isinstance(arguments, dict) or not isinstance(said, str):
         return arguments
-    if arguments.get("name") not in (None, ""):
+    if arguments.get("name") not in (None, "") or arguments.get("floor") not in (None, ""):
         return arguments
+    area = arguments.get("area")
+    if area not in (None, ""):
+        if not isinstance(area, str) or not isinstance(room, str):
+            return arguments
+        if _folded(area) != _folded(room):
+            return arguments
     given = arguments.get("domain")
     domains = [given] if isinstance(given, str) else given
     if not domains or not isinstance(domains, list):
         return arguments
     if not all(isinstance(domain, str) for domain in domains):
         return arguments
-    words = _words(said[:2000])
-    if _NOT_ONLY & set(words.split()):
+    if len(said) > _MAX_SAID:
         return arguments
-    plain = _KINDS | {
-        word for device in devices for area in device.areas for word in _words(area).split()
-    }
+    words = _words(said)
     found: list[tuple[Device, str]] = []
     for device in devices:
-        if device.domain not in domains:
-            continue
         for name in device.names:
             folded = _words(name)
-            if folded in words and not set(folded.split()) <= plain:
+            if folded in words and not set(folded.split()) <= _KINDS:
                 found.append((device, name))
                 break
-    if len(found) != 1:
+    # One device of any kind: a second name is a second thing asked for.
+    if len(found) != 1 or found[0][0].domain not in domains:
         return arguments
-    named = {key: value for key, value in arguments.items() if key not in ("area", "floor")}
+    rest = words.replace(_words(found[0][1]), " ", 1).split()
+    if not all(word in _AROUND or word.isdigit() for word in rest):
+        return arguments
+    named = {key: value for key, value in arguments.items() if key != "area"}
     named["name"] = found[0][1]
     return named
 
