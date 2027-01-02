@@ -128,7 +128,15 @@ history.
 
 Changing `OLLAMA_MODEL` in `.env` and running `setup.sh` again makes a new
 conversation agent named after the model, points the pipeline at it and
-removes the old one.
+removes the ones it made for earlier models.
+
+Setup only ever removes agents it made itself. It writes down each one it
+makes in `homeassistant/.jarvis-setup.json`, which moves with the rest of the
+state. An agent that is not in that record is never removed, whatever it is
+called: one you add by hand and name `Jarvis (...)` is named in the log and
+left alone. If the record is deleted, the agent for the model in use is taken
+as setup's own again on the next run and any others are left; if it cannot be
+read, nothing is removed.
 
 ### The log
 

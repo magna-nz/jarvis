@@ -223,10 +223,11 @@ if ollama show "$alias_model" >/dev/null 2>&1; then
 fi
 ollama cp "$model" "$alias_model" >/dev/null
 made_alias=yes
+configure_through() { use_orchestrator=auto configure "$@"; }
 configure() {
   printf '%s\n' "$password" | docker compose exec -T \
     -e HA_USERNAME="$user" -e HA_PASSWORD_ON_STDIN=1 -e OLLAMA_MODEL="$1" \
-    -e USE_ORCHESTRATOR=no -e ORCHESTRATOR_PORT="$ORCHESTRATOR_PORT" \
+    -e USE_ORCHESTRATOR="${use_orchestrator:-no}" -e ORCHESTRATOR_PORT="$ORCHESTRATOR_PORT" \
     -e PIPER_VOICE="$voice" homeassistant python3 /tmp/configure-ha.py
 }
 expect_ok "configuring with another model succeeds" configure "$alias_model"
@@ -236,6 +237,39 @@ has "the old model's agent is removed" "removed the earlier agent 'Jarvis ($mode
 has "the new model answered" "answer: "
 expect_ok "configuring with the first model again succeeds" configure "$model"
 has "the second model's agent is removed" "removed the earlier agent 'Jarvis ($alias_model)'"
+
+step "An agent setup did not make"
+# Which agents are setup's own is what its record says, not what they are
+# called. Emptying the record makes the next agent one it did not make.
+record=/config/.jarvis-setup.json
+docker compose exec -T homeassistant test -s "$record" && ok "setup keeps a record of the agents it made" \
+  || die "there is no record at $record"
+expect_ok "configuring with another model succeeds" configure "$alias_model"
+docker compose exec -T homeassistant sh -c "echo '{\"ollama_agents\": {}}' >$record"
+expect_ok "configuring with the first model succeeds" configure "$model"
+has "the look-alike is named" "'Jarvis ($alias_model)' was not made by this script; it is left alone"
+has "and the pipeline's move off it is noted" "is not one of ours; left alone"
+lacks "it is not removed" "removed the earlier agent"
+expect_ok "configuring with its model uses it" configure "$alias_model"
+has "it is used as it is" "already exists; it was not made by this script"
+lacks "no second one is made" "adding conversation agent"
+has "setup's own agent for the first model is removed" "removed the earlier agent 'Jarvis ($model)'"
+# A setup from before the record was kept: the agent in use is taken on.
+docker compose exec -T homeassistant rm -f "$record"
+expect_ok "configuring with no record succeeds" configure "$alias_model"
+has "the agent in use is noted as setup's own" "noting it as made by this script"
+expect_ok "configuring with the first model again succeeds" configure "$model"
+has "and so it is removed when the model changes" "removed the earlier agent 'Jarvis ($alias_model)'"
+# A record that cannot be read: nothing is removed.
+expect_ok "configuring with another model succeeds" configure "$alias_model"
+docker compose exec -T homeassistant sh -c "echo 'not json' >$record"
+expect_ok "configuring with a damaged record succeeds" configure "$model"
+has "it says the record cannot be read" "cannot be read"
+lacks "and removes nothing" "removed the earlier agent"
+has "the first model's agent is made and recorded afresh" "adding conversation agent 'Jarvis ($model)'"
+docker compose exec -T homeassistant grep -q ollama_agents "$record" && ok "the record is readable again" \
+  || die "the record was not rewritten"
+# From here on 'Jarvis ($alias_model)' is an agent setup did not make.
 
 step "Run again after Home Assistant restarts"
 docker compose restart homeassistant >/dev/null 2>&1
@@ -275,6 +309,8 @@ touch homeassistant/made-after-export
 expect_ok "import --force succeeds" ./move-state.sh import test-state.tar.gz --force
 [ ! -e homeassistant/made-after-export ] && ok "the state really was replaced" \
   || die "the import left the old state in place"
+[ -s homeassistant/.jarvis-setup.json ] && ok "the record of setup's own agents came with it" \
+  || die "the record of agents was not in the archive"
 [ -f homeassistant/configuration.yaml ] && ok "configuration.yaml was kept" \
   || die "configuration.yaml was removed"
 ls jarvis-ha-state-replaced-*.tar.gz >/dev/null 2>&1 && ok "the replaced setup was backed up" \
@@ -344,6 +380,15 @@ has "the agent is not added twice" "the Jarvis agent is already added"
 has "it is checked against the orchestrator" "the orchestrator answers there"
 has "nothing is recreated" "already exists with these settings"
 has "it still answers through the orchestrator" "the answer came through the orchestrator"
+
+# A changed model while the pipeline is on the Jarvis agent: the old model's
+# agent was never the pipeline's, and is removed all the same.
+expect_ok "configuring with another model succeeds" configure_through "$alias_model"
+has "the pipeline stays on the Jarvis agent" "conversation_engine: conversation.jarvis"
+has "the old model's agent is removed" "removed the earlier agent 'Jarvis ($model)'"
+expect_ok "configuring with the first model again succeeds" configure_through "$model"
+has "its agent is made again" "adding conversation agent 'Jarvis ($model)'"
+lacks "the agent setup did not make is still left alone" "removed the earlier agent"
 
 step "Switching a demo light through the orchestrator"
 # The token goes to curl on its standard input, never on a command line.
