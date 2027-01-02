@@ -3,7 +3,9 @@ deploy/README.md do by hand:
 
   - creates the first account, or logs in if one exists
   - adds Whisper and Piper (Wyoming) and Ollama
-  - adds an Ollama conversation agent using the model from .env
+  - adds an Ollama conversation agent using the model from .env, and
+    removes the ones it made for earlier models (it keeps a record of its
+    own in Home Assistant's folder, and touches no agent that is not in it)
   - adds the Jarvis agent, which sends what is said to the orchestrator,
     if the orchestrator is running
   - builds the voice pipeline on the Jarvis agent, or on the Ollama agent if
@@ -35,6 +37,7 @@ HA_IMAGE. Last checked against Home Assistant 2026.11.1.
 import asyncio
 import contextlib
 import getpass
+import json
 import os
 import re
 import sys
@@ -69,6 +72,10 @@ SETTINGS = {
     # this container. Empty: none is made. setup.sh sets it, collects the
     # file and removes it; the token is never printed.
     "TOOLS_TOKEN_FILE": "",
+    # Where this script writes down which Ollama agents it made, so that it
+    # only ever removes its own. In Home Assistant's own folder, so it moves
+    # with everything else (move-state.sh).
+    "SETUP_RECORD_FILE": "/config/.jarvis-setup.json",
     "ASSISTANT_NAME": "Jarvis",
     "ASSISTANT_LANGUAGE": "en",
     "TEST_QUESTION": "What is the capital of France?",
@@ -109,6 +116,10 @@ class Failed(Exception):
     pass
 
 
+class Refused(Failed):
+    """Home Assistant answered and said no (HTTP 4xx): nothing was done."""
+
+
 class HomeAssistant:
     """The HTTP and websocket calls, with each one logged."""
 
@@ -141,7 +152,8 @@ class HomeAssistant:
                 if response.status == 404 and missing_ok:
                     return None
                 if response.status >= 400:
-                    raise Failed(f"{method} {path} returned HTTP {response.status}: {text[:300]}")
+                    kind = Refused if response.status < 500 else Failed
+                    raise kind(f"{method} {path} returned HTTP {response.status}: {text[:300]}")
                 if "json" in response.headers.get("Content-Type", ""):
                     return await response.json()
                 return text
@@ -386,6 +398,57 @@ async def ensure_wyoming(ha, domain, host_name, port_name, what):
     return entity
 
 
+class Record:
+    """The Ollama agents this script made, read once at the start of a run.
+
+    `agents` is {Ollama entry id: [agent ids]}. `making` is {entry id: the
+    name of an agent about to be created}: written before asking Home
+    Assistant for it, so that one made in a run that then failed is still
+    known as ours the next time. `found` is whether there was a record at
+    all, and `readable` whether it could be trusted: from one that cannot be
+    read nothing is ours, and nothing is removed for the whole run.
+    """
+
+    def __init__(self):
+        self.path = setting("SETUP_RECORD_FILE")
+        self.agents, self.making = {}, {}
+        self.found = self.readable = True
+        try:
+            with open(self.path) as file:
+                kept = json.load(file)
+            agents, making = kept["ollama_agents"], kept.get("making", {})
+            if not isinstance(agents, dict) or not all(
+                isinstance(ids, list) and all(isinstance(i, str) for i in ids)
+                for ids in agents.values()
+            ):
+                raise ValueError("not a list of agent ids for each Ollama")
+            if not isinstance(making, dict) or not all(isinstance(n, str) for n in making.values()):
+                raise ValueError("not a name for each agent being made")
+            # Each id once, in the order written.
+            self.agents = {entry: list(dict.fromkeys(ids)) for entry, ids in agents.items()}
+            self.making = making
+        except FileNotFoundError:
+            self.found = False
+        except (OSError, ValueError, KeyError, TypeError, RecursionError) as problem:
+            self.readable = False
+            log(f"the record of agents this script made ({self.path}) cannot be read: {problem}")
+            log("no agent is treated as made by this script; none will be removed")
+
+    def write(self):
+        part = f"{self.path}.part"
+        try:
+            # Nothing in it is secret, and move-state.sh must be able to read it.
+            with open(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644), "w") as file:
+                json.dump({"ollama_agents": self.agents, "making": self.making}, file, indent=1)
+                file.write("\n")
+            os.replace(part, self.path)
+        except OSError as problem:
+            raise Failed(
+                f"Could not write the record of agents this script made ({self.path}): {problem}"
+            )
+        self.found = self.readable = True
+
+
 async def ensure_ollama(ha):
     model = setting("OLLAMA_MODEL")
     if not model:
@@ -409,23 +472,65 @@ async def ensure_ollama(ha):
         log(f"adding Ollama at {url}")
         entry = await add_integration(ha, "ollama", {"url": url}, "Ollama")
 
+    record = Record()
+    ours = record.agents.setdefault(entry["entry_id"], [])
     subentries = await ha.command("config_entries/subentries/list", entry_id=entry["entry_id"])
-    subentry = next(
-        (s for s in subentries if s["subentry_type"] == "conversation" and s["title"] == agent_name),
-        None,
-    )
+    # An earlier run said it was making an agent and stopped before writing
+    # down which. If exactly one unrecorded agent has that name it is the
+    # one; the note is cleared either way, so it can never claim a later one.
+    pending = record.making.pop(entry["entry_id"], None) if record.readable else None
+    if record.readable and record.making:
+        # A note about another Ollama cannot be settled from here, and one
+        # left to wait could claim an agent made by hand much later.
+        log("a note of an agent being made for another Ollama is dropped; that agent, if")
+        log("it was made, is left alone")
+        record.making.clear()
+        if not pending:
+            record.write()
+    if pending:
+        made = [
+            s
+            for s in subentries
+            if s["subentry_type"] == "conversation"
+            and s["title"] == pending
+            and s["subentry_id"] not in ours
+        ]
+        if len(made) == 1:
+            log(f"conversation agent '{pending}' was made by an earlier run that did not finish")
+            ours.append(made[0]["subentry_id"])
+        elif made:
+            log(f"{len(made)} agents are named '{pending}'; which one an earlier run made")
+            log("cannot be told, so none is taken as made by this script")
+        record.write()
+    named = [
+        s for s in subentries if s["subentry_type"] == "conversation" and s["title"] == agent_name
+    ]
+    # Of several with the name, the one this script made is the one used.
+    subentry = next((s for s in named if s["subentry_id"] in ours), named[0] if named else None)
+    # Which agents are this script's own is a matter of record, not of what
+    # they are called: anyone can name an agent "Jarvis (...)".
     for other in subentries:
-        if (
-            other["subentry_type"] == "conversation"
-            and other["title"].startswith(prefix)
-            and other["title"] != agent_name
-        ):
-            # Removed further on only if it is the one the pipeline was using.
-            log(f"an agent for another model is also there: '{other['title']}'")
-    if subentry:
+        if other["subentry_type"] != "conversation" or other is subentry:
+            continue
+        if other["subentry_id"] in ours:
+            # Removed further on, once the pipeline no longer needs it.
+            log(f"an agent this script made for another model is there: '{other['title']}'")
+        elif other["title"].startswith(prefix):
+            log(f"'{other['title']}' was not made by this script; it is left alone")
+    if subentry and subentry["subentry_id"] in ours:
         log(f"conversation agent '{agent_name}' already exists")
+    elif subentry and not record.found:
+        # A setup from before the record was kept. Only the agent for the
+        # model in use is taken as ours; any other is left alone for good.
+        log(f"conversation agent '{agent_name}' already exists; noting it as made by this script")
+        ours.append(subentry["subentry_id"])
+        record.write()
+    elif subentry:
+        log(f"conversation agent '{agent_name}' already exists; it was not made by this script")
+        log("it is used, and will never be removed by this script")
     else:
         log(f"adding conversation agent '{agent_name}' with model {model}")
+        before = {s["subentry_id"] for s in subentries}
         flow = await ha.request(
             "POST",
             "/api/config/config_entries/subentries/flow",
@@ -450,18 +555,57 @@ async def ensure_ollama(ha):
                         f"Ollama does not have the model {model}. Run: ollama pull {model}"
                     )
         data.update({"name": agent_name, "model": model})
+        if record.readable:
+            # Said before it is done, so a run that stops here is understood.
+            record.making[entry["entry_id"]] = agent_name
+            record.write()
         log("agent settings: " + ", ".join(f"{k}={v!r}" for k, v in data.items() if k != "prompt"))
-        reply = await ha.request(
-            "POST", f"/api/config/config_entries/subentries/flow/{flow['flow_id']}", json=data
-        )
+
+        def nothing_was_made():
+            # Home Assistant said no, so no agent with this name is ours.
+            if record.readable and record.making.pop(entry["entry_id"], None):
+                record.write()
+
+        try:
+            reply = await ha.request(
+                "POST", f"/api/config/config_entries/subentries/flow/{flow['flow_id']}", json=data
+            )
+        except Refused:
+            nothing_was_made()
+            raise
         if reply.get("type") != "create_entry":
+            nothing_was_made()
             raise Failed(f"Could not add the conversation agent: {reply.get('errors')}")
         subentries = await ha.command(
             "config_entries/subentries/list", entry_id=entry["entry_id"]
         )
-        subentry = next((s for s in subentries if s["title"] == agent_name), None)
-        if subentry is None:
+        # The one that was not there before: nothing else with the name,
+        # and nothing that is not a conversation agent, can be taken for it.
+        new = [
+            s
+            for s in subentries
+            if s["subentry_id"] not in before
+            and s["subentry_type"] == "conversation"
+            and s["title"] == agent_name
+        ]
+        if not new:
             raise Failed(f"The agent '{agent_name}' was added but Home Assistant does not list it.")
+        if len(new) > 1:
+            # Someone made another of the same name at the same moment.
+            nothing_was_made()
+            raise Failed(
+                f"{len(new)} new agents are named '{agent_name}', and which one this script made "
+                "cannot be told. Remove the one you do not want and run setup again."
+            )
+        subentry = new[0]
+        # Written down at once: an agent made and not recorded would be
+        # left behind for ever. Over a record that could not be read, too:
+        # it is replaced by one that can.
+        ours.append(subentry["subentry_id"])
+        record.making.pop(entry["entry_id"], None)
+        removable = record.readable
+        record.write()
+        record.readable = removable
 
     entity = await registry_entity(
         ha, "conversation", "ollama", subentry_id=subentry["subentry_id"], wait=30
@@ -469,7 +613,7 @@ async def ensure_ollama(ha):
     if not entity:
         raise Failed("The Ollama conversation agent was added but has no entity.")
     log(f"conversation agent: {entity}")
-    return entity, entry["entry_id"]
+    return entity, entry["entry_id"], subentry["subentry_id"], record
 
 
 async def jarvis_flow(ha, flow, url):
@@ -680,36 +824,41 @@ async def place_test_lights(ha):
         log(f"{entity} is in '{area}'")
 
 
-async def remove_replaced_agent(ha, entry_id, old_entity, new_entity, keep=()):
-    """Removes the agent the pipeline used before, if this script made it.
+async def remove_earlier_agents(ha, record, entry_id, current, old_entity, new_entity):
+    """Removes the Ollama agents this script made for other models.
 
-    Only that one agent is considered: it must be the one the pipeline was
-    pointing at, belong to this Ollama entry and carry this script's name
-    pattern. Any other agent, whatever it is called, is left alone.
+    Only agents in the script's own record are removed, whatever any agent
+    is called. The one for the model in use (`current`) always stays: it is
+    what the pipeline uses, or falls back to without an orchestrator.
     """
-    if not old_entity or old_entity == new_entity or old_entity in keep:
+    if not record.readable:
+        log("the record could not be read at the start of this run; no agent is removed")
         return
-    prefix = f"{setting('ASSISTANT_NAME')} ("
-    registry = await ha.command("config/entity_registry/list")
-    old = next((e for e in registry if e["entity_id"] == old_entity), None)
-    if old and old.get("platform") == "jarvis":
-        return  # the pipeline is going back to Ollama; the Jarvis agent stays
-    if not old or old.get("config_entry_id") != entry_id or not old.get("config_subentry_id"):
-        log(f"the pipeline's earlier agent {old_entity} is not one of ours; left alone")
-        return
+    ours = record.agents.get(entry_id, [])
     subentries = await ha.command("config_entries/subentries/list", entry_id=entry_id)
-    subentry = next(
-        (s for s in subentries if s["subentry_id"] == old["config_subentry_id"]), None
-    )
-    if not subentry or not subentry["title"].startswith(prefix):
-        log(f"the pipeline's earlier agent {old_entity} is not one of ours; left alone")
-        return
-    await ha.command(
-        "config_entries/subentries/delete",
-        entry_id=entry_id,
-        subentry_id=subentry["subentry_id"],
-    )
-    log(f"removed the earlier agent '{subentry['title']}'")
+    there = {s["subentry_id"]: s for s in subentries}
+
+    # The agent the pipeline has just moved off, if it is not ours, is named.
+    if old_entity and old_entity != new_entity:
+        registry = await ha.command("config/entity_registry/list")
+        old = next((e for e in registry if e["entity_id"] == old_entity), None)
+        if old and old.get("platform") != "jarvis":
+            if old.get("config_subentry_id") not in (*ours, current):
+                log(f"the pipeline's earlier agent {old_entity} is not one of ours; left alone")
+
+    kept = []
+    for agent in ours:
+        if agent == current:
+            kept.append(agent)
+        elif agent in there:
+            await ha.command(
+                "config_entries/subentries/delete", entry_id=entry_id, subentry_id=agent
+            )
+            log(f"removed the earlier agent '{there[agent]['title']}'")
+        # One that is no longer there was removed by hand; it is forgotten.
+    if kept != ours:
+        record.agents[entry_id] = kept
+        record.write()
 
 
 async def piper_voice(ha, tts_engine):
@@ -957,7 +1106,7 @@ async def main():
             tts = await ensure_wyoming(ha, "tts", "PIPER_HOST", "PIPER_CONTAINER_PORT", "Piper")
 
             say("The LLM: Ollama")
-            conversation, ollama_entry = await ensure_ollama(ha)
+            conversation, ollama_entry, ollama_agent_id, record = await ensure_ollama(ha)
 
             say("Home Assistant's tools, for the orchestrator")
             if setting("USE_ORCHESTRATOR").lower() not in ("auto", "yes", "no"):
@@ -970,17 +1119,17 @@ async def main():
                 await place_test_lights(ha)
 
             say("The Jarvis agent and the orchestrator")
-            ollama_agent = conversation
             jarvis = await ensure_jarvis(ha)
             if jarvis:
                 conversation = jarvis
 
             say(f"Voice pipeline '{setting('ASSISTANT_NAME')}'")
             pipeline_id, previous_agent = await ensure_pipeline(ha, conversation, stt, tts)
-            # The Ollama agent is kept when the pipeline moves to Jarvis: it
-            # is what the pipeline falls back to without an orchestrator.
-            await remove_replaced_agent(
-                ha, ollama_entry, previous_agent, conversation, keep=(ollama_agent,)
+            # The Ollama agent for this model is kept when the pipeline moves
+            # to Jarvis: it is what the pipeline falls back to without an
+            # orchestrator. Agents made for earlier models go.
+            await remove_earlier_agents(
+                ha, record, ollama_entry, ollama_agent_id, previous_agent, conversation
             )
 
             say("Asking a question through the pipeline")
