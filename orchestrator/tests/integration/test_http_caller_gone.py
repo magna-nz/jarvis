@@ -77,3 +77,18 @@ def test_a_caller_that_waits_is_answered(stack):
     fake.behaviour, fake.delay = "slow", 0.4
     answer = httpx.post(f"{url}/v1/converse", json={"text": "one"}, timeout=5)
     assert answer.status_code == 200 and answer.json()["reply"] == "Answer 1 to: one"
+
+
+def test_no_more_is_asked_of_the_llm_and_the_conversation_is_free_at_once(stack):
+    """The turn would have gone on to a second call to the LLM."""
+    fake, url = stack
+    fake.behaviour, fake.delay = "slow", 1.0
+    with pytest.raises(httpx.ReadTimeout):
+        httpx.post(f"{url}/v1/converse", json={"text": "one", "session_id": "s"}, timeout=0.3)
+    fake.behaviour = "ok"
+    started = time.monotonic()
+    again = httpx.post(f"{url}/v1/converse", json={"text": "two", "session_id": "s"}, timeout=5)
+    # Not after the slow answer: the conversation was let go when the caller left.
+    assert time.monotonic() - started < 0.5 and again.json()["reply"] == "Answer 1 to: two"
+    time.sleep(1.2)
+    assert len(fake.requests) == 2

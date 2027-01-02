@@ -78,6 +78,11 @@ class Timings:
         return _ms(sum(tool.seconds for tool in self.tools))
 
 
+class CallerGone(Exception):
+    """The caller stopped waiting, and the turn noticed for itself: between
+    two steps, where nothing had cancelled it."""
+
+
 @dataclass(frozen=True)
 class TurnResult:
     reply: str
@@ -151,18 +156,26 @@ class Orchestrator:
         SessionsFull if there is no room for another conversation.
 
         A failed turn leaves the session's history as it was, so the person
-        can simply ask again. So does a cancelled one: whoever cancels it
-        because the caller stopped waiting passes `caller_gone`, which says
-        so, and the log then says why the turn ended.
+        can simply ask again. So does a cancelled one. `caller_gone` says
+        whether the caller has stopped waiting: the turn looks before each
+        call to the LLM and before it saves the answer, and raises
+        CallerGone; cancelled from outside, it is what tells the log why.
         """
         started = self._read_clock()
         timings = Timings()
         facts: dict[str, Any] = {"session": session_id, "room": room, "text_chars": len(text)}
         outcome = "error"
         try:
-            result = await self._converse(text, session_id, room, started, timings, facts)
+            result = await self._converse(
+                text, session_id, room, started, timings, facts, _never_raising(caller_gone)
+            )
             outcome = "ok"
             return result
+        except CallerGone:
+            outcome = "cancelled"
+            facts["cancelled_by"] = "caller"
+            facts["stage"] = timings.stage
+            raise
         except SessionsFull:
             outcome = "busy"
             raise
@@ -174,11 +187,7 @@ class Orchestrator:
             raise
         except asyncio.CancelledError:
             outcome = "cancelled"
-            try:
-                gone = bool(caller_gone is not None and caller_gone())
-            except Exception:  # noqa: BLE001 - why it ended must not change how
-                gone = False
-            facts["cancelled_by"] = "caller" if gone else "service"
+            facts["cancelled_by"] = "caller" if _never_raising(caller_gone)() else "service"
             facts["stage"] = timings.stage
             raise
         finally:
@@ -190,9 +199,12 @@ class Orchestrator:
                     # Given up on while still waiting for the session.
                     timings.wait = timings.total
                 _log_turn(outcome, timings, facts)
+            except Exception:  # noqa: BLE001, S110 - there is nowhere left to report it
+                pass
+            try:
                 if facts.get("cancelled_by") == "caller":
                     _log_given_up(timings, facts)
-            except Exception:  # noqa: BLE001, S110 - there is nowhere left to report it
+            except Exception:  # noqa: BLE001, S110 - nor here
                 pass
 
     def _read_clock(self) -> float | None:
@@ -220,6 +232,7 @@ class Orchestrator:
         started: float | None,
         timings: Timings,
         facts: dict[str, Any],
+        gone: Callable[[], bool],
     ) -> TurnResult:
         try:
             # Each LLM call and each tool call has its own limit; this one is
@@ -246,8 +259,12 @@ class Orchestrator:
                     *session.history,
                     {"role": "user", "content": text},
                 ]
-                reply = await self._run(messages, specs, tools, room, timings)
+                reply = await self._run(messages, specs, tools, room, timings, gone)
                 timings.stage = "saving the answer"
+                if gone():
+                    # Nothing awaits between this and the saving: an answer
+                    # is saved only while someone was still waiting for it.
+                    raise CallerGone
                 if deadline.expired():
                     # Something refused to stop when told to and answered
                     # late. The caller has been given up on, so this is not
@@ -278,6 +295,7 @@ class Orchestrator:
         tools: Tools | None,
         room: str | None,
         timings: Timings,
+        gone: Callable[[], bool] = lambda: False,
     ) -> str:
         """Asks the LLM, runs the tools it wants, and repeats until it answers
         in words. Returns the reply, and fills in where the time went."""
@@ -290,6 +308,10 @@ class Orchestrator:
             # answer has to be words. Each round with tools makes at least one
             # call, so this loop runs at most max_tool_calls + 1 times.
             offered = specs if calls_made < self._max_tool_calls else []
+            if gone():
+                # Whatever did not stop when told to: the LLM is not asked
+                # again for someone who has left.
+                raise CallerGone
             asked = self._read_clock()
             timings.stage = f"waiting for the LLM (call {timings.llm_calls + 1})"
             try:
@@ -335,6 +357,19 @@ class Orchestrator:
                             )
                         )
                 messages.append({"role": "tool", "tool_call_id": call.id, "content": result})
+
+
+def _never_raising(check: Callable[[], bool] | None) -> Callable[[], bool]:
+    """The caller's own account of whether it has gone, as something that
+    cannot fail: why a turn ended must not change how."""
+
+    def gone() -> bool:
+        try:
+            return bool(check is not None and check())
+        except Exception:  # noqa: BLE001
+            return False
+
+    return gone
 
 
 def _log_turn(outcome: str, timings: Timings, facts: dict[str, Any]) -> None:

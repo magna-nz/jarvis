@@ -1,6 +1,7 @@
 """The HTTP service: POST /v1/converse (SPEC.md, section 5.1)."""
 
 import asyncio
+import contextlib
 import logging
 import os
 import re
@@ -34,7 +35,7 @@ from .reminders import (
 )
 from .sessions import SessionsFull, SessionStore
 from .tools import ServerConfig, Toolbox, Tools, load_server_configs
-from .turn import Orchestrator
+from .turn import CallerGone, Orchestrator
 
 log = logging.getLogger(__name__)
 
@@ -325,31 +326,49 @@ def create_app(
             while len(pucks) > _MAX_ROOMS:
                 pucks.pop(next(iter(pucks)))
         gone = asyncio.Event()
-        turn = asyncio.create_task(
+        # Started at once, as when it was called directly: a turn takes its
+        # place in the conversations in the order the requests came.
+        turn = asyncio.Task(
             orchestrator.converse(
                 body.text, session_id=body.session_id, room=body.room, caller_gone=gone.is_set
-            )
+            ),
+            loop=asyncio.get_running_loop(),
+            eager_start=True,
         )
+        watch = asyncio.create_task(_watch_for_leaving(request, gone))
         try:
-            if not await _finished_before_the_caller_left(request, turn):
+            await asyncio.wait({turn, watch}, return_when=asyncio.FIRST_COMPLETED)
+            if gone.is_set() and not turn.done():
                 # Nobody is waiting for the answer: it would be saved in the
                 # conversation without ever having been heard (issue #79).
-                gone.set()
                 turn.cancel()
-                await asyncio.wait({turn})
-                if turn.cancelled():
-                    return _error(499, "caller_gone", "the caller stopped waiting")
-                if turn.exception() is None:
-                    # It had finished in the same instant, and is saved.
+            await asyncio.wait({turn})
+            if turn.cancelled():
+                if not gone.is_set():
+                    raise asyncio.CancelledError
+                return _error(499, "caller_gone", "the caller stopped waiting")
+            if gone.is_set() and turn.exception() is None:
+                # The answer was saved before the caller was seen to leave.
+                with contextlib.suppress(Exception):  # the answer matters more
                     log.warning(
                         "the caller gave up just as the answer was ready: it was saved to"
                         " the conversation but may not have been heard"
                     )
-            result = await turn
         except asyncio.CancelledError:
-            # The service is stopping, or this request was cancelled.
+            # The service is stopping, or this request was cancelled. The
+            # turn is seen to its end before this returns: it holds the
+            # conversation until then.
             turn.cancel()
+            await _ended(turn)
             raise
+        finally:
+            watch.cancel()
+            await _ended(watch)
+        try:
+            result = turn.result()
+        except CallerGone:
+            # The turn saw for itself that the caller had left.
+            return _error(499, "caller_gone", "the caller stopped waiting")
         except SessionsFull:
             log.warning("no room for another conversation")
             return _error(503, "busy", "too many conversations are in progress; try again")
@@ -461,22 +480,32 @@ def _for_our_tool_servers(settings: Settings) -> dict[str, str]:
     return env
 
 
-async def _finished_before_the_caller_left(request: Request, turn: "asyncio.Task[Any]") -> bool:
-    """Waits for the turn, or for the caller to close the connection,
-    whichever is first. True if the turn is done."""
-
-    async def left() -> None:
-        # The body has been read, so the next thing to arrive is the
-        # connection closing.
+async def _watch_for_leaving(request: Request, gone: asyncio.Event) -> None:
+    """Sets `gone` when the caller closes the connection. The body has been
+    read, so that is the next thing to arrive. If the connection cannot be
+    watched, the caller is taken to be waiting."""
+    try:
         while (await request.receive()).get("type") != "http.disconnect":
             pass
+    except asyncio.CancelledError:
+        raise
+    except Exception as error:  # noqa: BLE001
+        log.debug("could not watch for the caller leaving: %s", type(error).__name__)
+        return
+    gone.set()
 
-    watch = asyncio.create_task(left())
-    try:
-        await asyncio.wait({turn, watch}, return_when=asyncio.FIRST_COMPLETED)
-    finally:
-        watch.cancel()
-    return turn.done()
+
+async def _ended(task: "asyncio.Task[Any]") -> None:
+    """Waits for a task that has been told to stop, and takes whatever it
+    ended with, so that nothing is left running or unheard."""
+    while not task.done():
+        try:
+            await asyncio.wait({task})
+        except asyncio.CancelledError:
+            # Cancelled again while waiting: it is still seen to its end.
+            continue
+    if not task.cancelled():
+        task.exception()
 
 
 def _error(status: int, code: str, message: str) -> JSONResponse:
