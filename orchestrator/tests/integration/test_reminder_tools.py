@@ -63,7 +63,7 @@ async def test_the_three_tools_are_offered(tools):
 
 async def test_a_reminder_in_minutes(tools, service):
     before = datetime.now()
-    text, failed = await call(tools, "create", text="take the bread out", in_minutes=20)
+    text, failed = await call(tools, "create", text="take the bread out", from_now=20)
     assert not failed
     assert text.startswith("Reminder set for ") and text.endswith(": take the bread out.")
     (made,) = reminders(service)
@@ -91,14 +91,75 @@ async def test_words_with_a_comma_are_said_back_whole(tools):
     assert text == "Reminder set for 6 PM tomorrow: visit Bob, at home."
 
 
+@pytest.mark.parametrize(
+    ("said", "minutes"),
+    [("an hour and a half", 90), ("20 minutes", 20), ("two hours", 120), ("half an hour", 30)],
+)
+async def test_a_length_of_time_is_taken_as_it_was_said(tools, service, said, minutes):
+    before = datetime.now()
+    text, failed = await call(tools, "create", text="check the washing", from_now=said)
+    assert not failed, text
+    (made,) = reminders(service)
+    ahead = due(made) - before
+    assert timedelta(minutes=minutes, seconds=-5) < ahead < timedelta(minutes=minutes, seconds=5)
+
+
+async def test_a_time_of_day_sent_with_a_length_of_time_is_not_used(tools, service):
+    # Measured: for "in an hour and a half" a small model also sends a time
+    # it worked out, "18:30" or "18:08". The length of time is what was said.
+    before = datetime.now()
+    text, failed = await call(
+        tools, "create", text="check the washing", from_now="an hour and a half", time="18:08",
+        day="Saturday",
+    )  # fmt: skip
+    assert not failed, text
+    (made,) = reminders(service)
+    assert timedelta(minutes=89) < due(made) - before < timedelta(minutes=91)
+
+
+@pytest.mark.parametrize(
+    ("arguments", "hour", "minute"),
+    [
+        ({"time": "quarter to nine", "day": "tomorrow", "from_now": "morning"}, 8, 45),
+        ({"time": "quarter to nine", "day": "tomorrow", "from_now": "in the evening"}, 20, 45),
+        ({"time": "8", "day": "tomorrow", "from_now": "night"}, 20, 0),
+        # The time or the day already says which half: the stray word adds nothing.
+        ({"time": "8pm", "day": "tomorrow", "from_now": "evening"}, 20, 0),
+        ({"time": "8", "day": "tomorrow morning", "from_now": "morning"}, 8, 0),
+    ],
+)
+async def test_a_part_of_the_day_in_the_wrong_place_is_read_with_the_time(
+    tools, service, arguments, hour, minute
+):
+    text, failed = await call(tools, "create", text="the school run", **arguments)
+    assert not failed, text
+    (made,) = reminders(service)
+    assert (due(made).hour, due(made).minute) == (hour, minute)
+
+
+async def test_a_part_of_the_day_alone_is_not_a_time(tools, service):
+    text, failed = await call(tools, "create", text="ring Mum", from_now="morning")
+    assert failed and "not a length of time" in text
+    assert reminders(service) == []
+
+
+async def test_nought_is_no_length_of_time(tools, service):
+    # A model fills in 0 for "not this one" beside a time of day.
+    text, failed = await call(tools, "create", text="ring Mum", time="6pm", day="tomorrow",
+                              from_now=0)  # fmt: skip
+    assert not failed, text
+    (made,) = reminders(service)
+    assert (due(made).hour, due(made).minute) == (18, 0)
+
+
 async def test_true_is_not_a_number_of_minutes(tools, service):
-    text, failed = await call(tools, "create", text="ring Mum", in_minutes=True)
+    text, failed = await call(tools, "create", text="ring Mum", from_now=True)
     assert failed
     assert reminders(service) == []
 
 
 async def test_the_room_is_kept_and_the_words_are_tidied(tools, service):
-    await call(tools, "create", text="Remind me to ring Mum", in_minutes=5, room="Kitchen")
+    await call(tools, "create", text="Remind me to ring Mum", from_now=5, room="Kitchen")
     (made,) = reminders(service)
     assert (made["text"], made["room"]) == ("ring Mum", "Kitchen")
 
@@ -108,9 +169,11 @@ async def test_the_room_is_kept_and_the_words_are_tidied(tools, service):
     [
         ({"text": "ring Mum"}, "needs a time"),
         ({"text": "ring Mum", "time": "whenever"}, "not a time"),
-        ({"text": "ring Mum", "time": "6", "in_minutes": 5}, "not both"),
-        ({"text": "  ", "in_minutes": 5}, "something to say"),
-        ({"text": "x" * 300, "in_minutes": 5}, "200 characters"),
+        ({"text": "ring Mum", "from_now": "6"}, "not a length of time"),
+        ({"text": "ring Mum", "from_now": "soon"}, "not a length of time"),
+        ({"text": "ring Mum", "from_now": -5}, "number of minutes"),
+        ({"text": "  ", "from_now": 5}, "something to say"),
+        ({"text": "x" * 300, "from_now": 5}, "200 characters"),
     ],
 )
 async def test_a_reminder_that_cannot_be_set_says_why(tools, service, arguments, message):
@@ -179,7 +242,7 @@ async def test_cancelling_what_is_not_clear_changes_nothing(tools, service):
 
 
 async def test_a_number_in_the_words_is_part_of_what_is_meant(tools, service):
-    await call(tools, "create", text="pick up parcel two", in_minutes=5)
+    await call(tools, "create", text="pick up parcel two", from_now=5)
     text, failed = await call(tools, "cancel", about="pick up parcel one")
     assert failed and "nothing was cancelled" in text
     assert len(reminders(service)) == 1
@@ -194,16 +257,16 @@ async def test_a_number_in_the_words_is_part_of_what_is_meant(tools, service):
     ],
 )
 async def test_another_ending_of_the_same_word_still_finds_it(tools, service, kept, about):
-    await call(tools, "create", text=kept, in_minutes=5)
-    await call(tools, "create", text="ring Mum", in_minutes=6)
+    await call(tools, "create", text=kept, from_now=5)
+    await call(tools, "create", text="ring Mum", from_now=6)
     text, failed = await call(tools, "cancel", about=about)
     assert not failed, text
     assert [r["text"] for r in reminders(service)] == ["ring Mum"]
 
 
 async def test_cancelling_all(tools, service):
-    await call(tools, "create", text="ring Mum", in_minutes=5)
-    await call(tools, "create", text="feed the cat", in_minutes=6)
+    await call(tools, "create", text="ring Mum", from_now=5)
+    await call(tools, "create", text="feed the cat", from_now=6)
     text, failed = await call(tools, "cancel", about="all of my reminders")
     assert not failed and text.startswith("Cancelled: ")
     assert reminders(service) == []
@@ -211,7 +274,7 @@ async def test_cancelling_all(tools, service):
 
 async def test_with_the_orchestrator_away_every_tool_says_so():
     for name, arguments in [
-        ("create", {"text": "ring Mum", "in_minutes": 5}),
+        ("create", {"text": "ring Mum", "from_now": 5}),
         ("list", {}),
         ("cancel", {"about": "ring Mum"}),
     ]:

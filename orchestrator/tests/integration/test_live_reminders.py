@@ -92,6 +92,23 @@ def test_at_six_is_the_next_six_o_clock(jarvis):
     assert "6" in reply or "six" in reply.lower(), reply
 
 
+def test_in_an_hour_and_a_half(jarvis):
+    before = datetime.now()
+    reply = ask(jarvis, "Remind me in an hour and a half to check the washing.")["reply"]
+    made = the_one(jarvis, reply)
+    assert "washing" in made["text"].lower(), made
+    assert timedelta(minutes=89) < due(made) - before < timedelta(minutes=91, seconds=30), made
+
+
+def test_quarter_to_nine_tomorrow_morning(jarvis):
+    reply = ask(jarvis, "Remind me at quarter to nine tomorrow morning about the school run.")[
+        "reply"
+    ]
+    made = the_one(jarvis, reply)
+    tomorrow = (datetime.now() + timedelta(days=1)).date()
+    assert (due(made).date(), due(made).hour, due(made).minute) == (tomorrow, 8, 45), (reply, made)
+
+
 def test_in_twenty_minutes(jarvis):
     before = datetime.now()
     reply = ask(jarvis, "Remind me in twenty minutes to take the bread out.")["reply"]

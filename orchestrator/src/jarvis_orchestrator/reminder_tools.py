@@ -21,26 +21,32 @@ from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
 from .reminders import clock_time
-from .when import WhenError, minutes_from_now, resolve
+from .when import WhenError, minutes_said, resolve
 
 DEFAULT_URL = "http://127.0.0.1:8700"
 # Missed reminders are mentioned when listing for this long.
 _MENTION_MISSED_SECONDS = 3 * 24 * 3600.0
 _LIST_AT_MOST = 10
+_PARTS_OF_DAY = ("morning", "afternoon", "evening", "night")
+_SAYS_WHICH_HALF = re.compile(
+    r"(?<![a-z])(am|pm|a\.m|p\.m|morning|afternoon|evening|night|tonight)(?![a-z])"
+)
 
 CREATE = """\
 Set a reminder: Jarvis will say it aloud at the time. Use for "remind me ...".
 Never make up a time. If the person did not say when, call this with text only and \
-leave time, day and in_minutes out: you will be told what to ask them.
+leave time, day and from_now out: you will be told what to ask them.
 text: what to be reminded of, in the person's words, without the time: "ring Mum".
 Give the time exactly as the person said it. Do not convert it or work anything out.
-time: the time of day as said: "6", "6:30", "half past six", "6pm", "18:30", "noon". \
+time: the time of day as said: "6", "6:30", "half past six", "quarter to nine", "6pm", \
+"18:30", "noon". \
 Add "am" or "pm" only if the person said morning, afternoon, evening, night, am or pm: \
 for "at six" pass "6", never "6am" or "6pm". The right one is chosen for you.
 day: only if the person named a day: "today", "tonight", "tomorrow", "Friday", or a \
 date like "2027-01-31". Leave it out otherwise.
-in_minutes: only for "in 20 minutes" or "in two hours": the number of minutes from \
-now. Leave time and day out when you use it."""
+from_now: only for "in ...": how long from now, in the person's words: "20 minutes", \
+"two hours", "an hour and a half". Do not turn it into minutes or into a time of day. \
+Leave time and day out when you use it."""
 LIST = "List the reminders that are waiting, and any that were missed recently."
 CANCEL = """\
 Cancel a reminder that is waiting. about: a few words of what it is for, as the \
@@ -90,17 +96,29 @@ def build_server(
         text: str,
         time: str = "",
         day: str = "",
-        # Strict: "true" is not one minute.
-        in_minutes: Annotated[int, Field(strict=True)] = 0,
+        # A length of time as said, or a number of minutes. Strict: "true"
+        # is not one minute.
+        from_now: str | Annotated[int, Field(strict=True)] = "",
         room: str = "",
     ) -> str:
+        # Measured: for "quarter to nine tomorrow morning" a small model
+        # puts "morning" here, beside the time and the day. It says which
+        # half of the day, so it is read with the time.
+        part = from_now.strip().lower() if isinstance(from_now, str) else ""
+        part = part.removeprefix("in the ").removeprefix("at ")
+        if time.strip() and part in _PARTS_OF_DAY:
+            if not _SAYS_WHICH_HALF.search(f"{time} {day}".lower()):
+                time = f"{time} {'at night' if part == 'night' else 'in the ' + part}"
+            from_now = ""
         try:
-            moment = resolve(now(), time_said=time, day_said=day, in_minutes=in_minutes)
-            if in_minutes:
-                # So long from this instant, whatever the clock does meanwhile.
-                due = now().astimezone() + timedelta(minutes=minutes_from_now(in_minutes))
+            # Nothing, or the nought a model sends for "not this": a time of day.
+            if from_now == 0 or (isinstance(from_now, str) and not from_now.strip()):
+                due = resolve(now(), time_said=time, day_said=day).astimezone()
             else:
-                due = moment.astimezone()
+                # So long from this instant, whatever the clock does meanwhile.
+                # A time of day sent with it is not used: measured, a small
+                # model adds one it worked out itself, and gets it wrong.
+                due = now().astimezone() + timedelta(minutes=minutes_said(from_now))
         except WhenError as error:
             raise ToolError(str(error)) from None
         body = {"text": _what(text), "due": due.isoformat()}

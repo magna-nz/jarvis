@@ -343,6 +343,10 @@ restart. Stored on disk, fired through the announce path in 5.4.
   another day it is the one in waking hours: one to six is the afternoon,
   seven to eleven the morning. A day with no time is 9 AM. No time at all
   sets nothing, and Jarvis asks.
+- **"In an hour and a half".** A length of time is passed as it was said
+  too, and the tool server counts the minutes: asked to do it, the model
+  made an hour and a half 108 minutes, 180 and 1080. A time of day the model
+  sends along with it is not used.
 - Two habits of a small model are allowed for, both measured: it names
   today's weekday when no day was said, so today's name is read as no day;
   and given no time it passes the time it is now, so a time within a minute

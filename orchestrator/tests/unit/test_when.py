@@ -4,7 +4,7 @@ from datetime import datetime
 
 import pytest
 
-from jarvis_orchestrator.when import WhenError, resolve
+from jarvis_orchestrator.when import WhenError, minutes_said, resolve
 
 # Monday 4 January 2027.
 TWO_PM = datetime(2027, 1, 4, 14, 0)
@@ -158,3 +158,44 @@ def test_nothing_but_a_when_error_is_ever_raised():
 
     with pytest.raises(WhenError):
         resolve(real(9999, 12, 31, 23, 0), time_said="10")
+
+
+@pytest.mark.parametrize(
+    ("said", "minutes"),
+    [
+        ("an hour and a half", 90),
+        ("20 minutes", 20),
+        ("twenty minutes", 20),
+        ("two hours", 120),
+        ("an hour", 60),
+        ("half an hour", 30),
+        ("a quarter of an hour", 15),
+        ("three quarters of an hour", 45),
+        ("two and a half hours", 150),
+        ("one and a half hours", 90),
+        ("an hour and twenty minutes", 80),
+        ("1 hour 30 minutes", 90),
+        ("1h30m", 90),
+        ("1.5 hours", 90),
+        ("45 mins", 45),
+        ("forty-five minutes", 45),
+        ("a couple of hours", 120),
+        ("a day", 1440),
+        ("two weeks", 20160),
+        ("In about ten minutes from now.", 10),
+        (20, 20),
+    ],
+)
+def test_a_length_of_time_as_it_is_said(said, minutes):
+    assert minutes_said(said) == minutes
+
+
+@pytest.mark.parametrize(
+    "said",
+    ["", "6", "90", "ten", "soon", "thirty seconds", "twenty minutes and an hour", "2 hours 15",
+     "an hour and an hour", "six o'clock", "half past six", "0 minutes", "x" * 61, 0, -5, True,
+     10**9, None, 1.5, ["20 minutes"], "9" * 5 + " weeks"],
+)  # fmt: skip
+def test_what_is_not_a_length_of_time(said):
+    with pytest.raises(WhenError):
+        minutes_said(said)

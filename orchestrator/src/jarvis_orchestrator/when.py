@@ -64,6 +64,94 @@ def minutes_from_now(in_minutes: object) -> int:
     return in_minutes
 
 
+_SMALL = {
+    "a": 1, "an": 1, "zero": 0, "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16,
+    "seventeen": 17, "eighteen": 18, "nineteen": 19, "couple": 2, "a couple": 2,
+    "a couple of": 2, "couple of": 2,
+} | _NUMBERS  # fmt: skip
+_TENS = {"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70,
+         "eighty": 80, "ninety": 90}  # fmt: skip
+_UNITS = {
+    "minute": 1, "minutes": 1, "min": 1, "mins": 1, "m": 1,
+    "hour": 60, "hours": 60, "hr": 60, "hrs": 60, "h": 60,
+    "day": 1440, "days": 1440, "week": 10080, "weeks": 10080,
+}  # fmt: skip
+_FRACTIONS = {"a half": 0.5, "half": 0.5, "a quarter": 0.25, "three quarters": 0.75}
+_NOT_A_LENGTH = WhenError(
+    "That is not a length of time that can be used. Give it as said, like "
+    '"20 minutes", "two hours" or "an hour and a half".'
+)
+
+
+def minutes_said(said: object) -> int:
+    """How many minutes "an hour and a half" is: a length of time from now,
+    as the person said it. The LLM is not asked to work it out: measured,
+    a small model makes "an hour and a half" 108 minutes, or 180, or 1080.
+
+    A whole number is taken as minutes. Words must name their unit: a bare
+    "6" is more likely an hour of the day put in the wrong place."""
+    if isinstance(said, bool):
+        raise _NOT_A_LENGTH
+    if isinstance(said, int):
+        return minutes_from_now(said)
+    if not isinstance(said, str) or len(said) > 60:
+        raise _NOT_A_LENGTH
+    text = re.sub(r"[,]|\.(?!\d)", " ", said.lower().replace("-", " "))
+    text = re.sub(r"(\d)([a-z])", r"\1 \2", text)
+    text = re.sub(r"([a-z])(\d)", r"\1 \2", text)
+    text = " ".join(text.split())
+    text = re.sub(r"^in ", "", text)
+    text = re.sub(r" (from now|time|later)$", "", text)
+    text = re.sub(r"^(about|around|roughly) ", "", text)
+    total = _length(text)
+    if total is None or total != total or total in (float("inf"),):
+        raise _NOT_A_LENGTH
+    if not 1 <= round(total) <= MAX_MINUTES:
+        raise WhenError("That is not a number of minutes from now that can be used.")
+    return round(total)
+
+
+def _length(text: str) -> float | None:
+    """Minutes in a length of time in words, or None if it is not one."""
+    fractions = "|".join(_FRACTIONS)
+    # "half an hour", "a quarter of an hour", "three quarters of an hour".
+    if match := re.fullmatch(rf"({fractions}) (?:of )?(?:an? )?([a-z]+)", text):
+        unit = _UNITS.get(match[2])
+        return None if unit is None else _FRACTIONS[match[1]] * unit
+    # "two and a half hours".
+    if match := re.fullmatch(rf"(.+) and ({fractions}) ([a-z]+)", text):
+        number, unit = _number(match[1]), _UNITS.get(match[3])
+        if number is not None and unit is not None:
+            return (number + _FRACTIONS[match[2]]) * unit
+    # "an hour and a half": the fraction is of the last unit named.
+    if match := re.fullmatch(rf"(.+ ([a-z]+)) and ({fractions})", text):
+        rest, unit = _length(match[1]), _UNITS.get(match[2])
+        return None if rest is None or unit is None else rest + _FRACTIONS[match[3]] * unit
+    # "an hour", "1 hour 30 minutes", "an hour and twenty minutes".
+    total, seen = 0.0, []
+    for part in re.split(r" and |(?<=[a-z]) (?=\d)", text):
+        match = re.fullmatch(r"(.+) ([a-z]+)", part)
+        unit = _UNITS.get(match[2]) if match else None
+        number = _number(match[1]) if match else None
+        if unit is None or number is None or unit in seen:
+            return None
+        seen.append(unit)
+        total += number * unit
+    # Largest first, as anyone says it: "twenty minutes and an hour" is not trusted.
+    return total if seen == sorted(seen, reverse=True) else None
+
+
+def _number(words: str) -> float | None:
+    if re.fullmatch(r"\d{1,5}(\.\d{1,2})?", words):
+        return float(words)
+    if words in _SMALL:
+        return float(_SMALL[words])
+    first, _, second = words.partition(" ")
+    if first in _TENS and (not second or second in _NUMBERS and _NUMBERS[second] < 10):
+        return float(_TENS[first] + (_NUMBERS[second] if second else 0))
+    return None
+
+
 def _resolve(now: datetime, time_said: str, day_said: str, in_minutes: int) -> datetime:
     if not isinstance(time_said, str) or not isinstance(day_said, str):
         raise WhenError("That is not a time that can be used.")
