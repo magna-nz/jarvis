@@ -305,6 +305,10 @@ def report(results_dir: Path = HERE / "results") -> str:
         "asked several times; a run passes when what happened is what should have.",
         "Times are for the whole request on the machine that ran it.",
         "",
+        "Only `qwen3:8b` with thinking off has been run since the reminders tool began",
+        "taking a length of time as said. Every other row is from the tool before that,",
+        "so its reminders column is not comparable.",
+        "",
         "| Model | Thinking | All runs | Always right | Devices | State | Reminders | Answers "
         "| Median | 90% under |",
         "|---|---|---|---|---|---|---|---|---|---|",

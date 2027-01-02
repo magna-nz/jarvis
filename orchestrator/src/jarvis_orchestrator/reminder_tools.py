@@ -32,6 +32,7 @@ _HALVES_OF_DAY = {"am": "am", "a m": "am", "pm": "pm", "p m": "pm"}
 _SAYS_WHICH_HALF = re.compile(
     r"(?<![a-z])([ap]\.? ?m|morning|afternoon|evening|night|tonight)(?![a-z])"
 )
+_MAYBE_A_CLOCK = re.compile(r"\d[.:]\d|\d ?h(?![a-z])|\d\d ?(hours|hrs|hr)\b")
 # Twelve as the hour, not as the minutes of "7:12".
 _TWELVE = re.compile(r"(?:^|\b(?:past|to|at) )(?:12(?:[:. ]?\d\d)?|twelve)\b")
 
@@ -122,9 +123,11 @@ def build_server(
                 try:
                     resolve(now(), time_said=with_it, day_said=day)
                     time = with_it
-                except WhenError:
-                    # "18:30" with "am": the time says enough by itself.
-                    pass
+                except WhenError as error:
+                    # "18:30" with "am": the time says enough by itself. But
+                    # a time that has gone by is said, not quietly moved.
+                    if "passed" in str(error):
+                        raise ToolError(str(error)) from None
             from_now = ""
         try:
             # Nothing, or the nought a model sends for "not this": a time of day.
@@ -136,8 +139,9 @@ def build_server(
                     # where the time of day goes. With no day, and only if it
                     # is plainly a length of time, it is taken as one.
                     # Not "18.30 hours": figures with a point or a colon
-                    # are a time of day that could not be read.
-                    if day.strip() or not time.strip() or re.search(r"\d[.:]\d", time):
+                    # are a time of day that could not be read, and so may
+                    # "18 hours" or "6h" be.
+                    if day.strip() or not time.strip() or _MAYBE_A_CLOCK.search(time.lower()):
                         raise
                     try:
                         minutes = minutes_said(time)
@@ -154,7 +158,13 @@ def build_server(
                 # So long from this instant, whatever the clock does meanwhile.
                 # A time of day sent with it is not used: measured, a small
                 # model adds one it worked out itself, and gets it wrong.
-                due = now().astimezone() + timedelta(minutes=minutes_said(from_now))
+                minutes = minutes_said(from_now)
+                if minutes >= 24 * 60 and (time.strip() or day.strip()):
+                    # "In three days at nine": the nine must not be lost.
+                    raise WhenError(
+                        "Give either a day and a time, or a length of time from now, not both."
+                    )
+                due = now().astimezone() + timedelta(minutes=minutes)
         except WhenError as error:
             raise ToolError(str(error)) from None
         body = {"text": _what(text), "due": due.isoformat()}

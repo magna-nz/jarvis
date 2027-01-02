@@ -47,7 +47,7 @@ brain that runs the LLM and its tools) and the **tool servers** it calls.
 | Brain | Own orchestrator service | This is the part worth owning: prompts, tools, memory, behaviour |
 | Tools | MCP servers | A standard contract; Home Assistant already ships an MCP server |
 | LLM serving | Ollama, behind an OpenAI-compatible endpoint | Runs on both the PC and the Mac; the orchestrator does not care which |
-| Model | `qwen3:8b`, with thinking off | Measured, not guessed: 93% of sixty real requests right at a median of 1.4 seconds, the fastest of the accurate ones. See [5.2](#52-orchestrator-to-llm) |
+| Model | `qwen3:8b`, with thinking off | Measured, not guessed: 97% of sixty real requests right at a median of 1.3 seconds, the fastest of the accurate ones. See [5.2](#52-orchestrator-to-llm) |
 | Server | PC with an RTX 3080 Ti (12 GB), on 24/7 | Fast enough for speech and an 8–12B model together |
 | Music | Music Assistant with Spotify, played through the puck's 3.5mm output | Audio the puck plays is audio it can cancel, so it still hears "stop" |
 
@@ -162,8 +162,8 @@ result.
 | Model | Thinking | Runs right | Requests always right | Median | 90% under |
 |---|---|---|---|---|---|
 | `gemma4:12b` | off | 97% | 58 of 60 | 2.3 s | 6.6 s |
+| **`qwen3:8b`** | **off** | **97%** | **57 of 60** | **1.3 s** | **1.9 s** |
 | `qwen3:8b` | low | 96% | 56 of 60 | 8.1 s | 21.3 s |
-| **`qwen3:8b`** | **off** | **93%** | **54 of 60** | **1.4 s** | **2.0 s** |
 | `qwen3:14b` | off | 91% | 53 of 60 | 2.5 s | 3.2 s |
 | `qwen3.5:4b` | low | 82% | 38 of 60 | 6.3 s | 13.2 s |
 | `qwen3.5:4b` | off | 70% | 30 of 60 | 1.5 s | 2.4 s |
@@ -171,8 +171,9 @@ result.
 | `qwen3.5:9b` | low | 59% | 23 of 60 | 6.8 s | 16.9 s |
 | `qwen3.5:9b` | off | 31% | 12 of 60 | 0.6 s | 2.1 s |
 
-`gemma4:12b` is the more accurate: eight more runs right out of 180, and it
-got every reminder and every plain question right. `qwen3:8b` with thinking
+When the models were compared `gemma4:12b` was the more accurate: eight
+more runs right out of 180, and it got every reminder and every plain
+question right. `qwen3:8b` with thinking
 off is chosen all the same, for three reasons. It answers in a little over
 half the time, and the slowest tenth of its answers take two seconds where
 `gemma4:12b`'s take over six, which is most of the [latency target](#7-latency)
@@ -180,11 +181,18 @@ before any speech. It is 5 GB where `gemma4:12b` is 8 GB, and the model has
 to share 12 GB with Whisper. And what it gets wrong can be put right outside
 the model, while a slow model stays slow. `gemma4:12b` is the one to move to
 if accuracy comes to matter more than a second: changing `LLM_MODEL` is the
-whole change. Thinking buys `qwen3:8b` three points for six times the wait.
+whole change. Thinking bought `qwen3:8b` three points for six times the wait.
 
-What the chosen model gets wrong every time: "in an hour and a half" (it
-makes no reminder, #88), "quarter to nine" (it sets 9:45, #89) and "how do I
-boil an egg" (it says it cannot help). Two times in three it answers seven
+That is what happened. In the comparison the chosen model got 93% of runs
+right, and never "in an hour and a half" (it made no reminder) or "quarter
+to nine" (it set 9:45). The reminders tool now takes both as said
+([6.3](#63-reminders)), and the model's row in the table is from a run after
+that change: 97%, level with `gemma4:12b`. The other rows are from before it,
+so their reminders are not comparable; four of those models are no longer
+installed to run again.
+
+What the chosen model still gets wrong every time: "how do I boil an egg"
+(it says it cannot help). Two times in three it answers seven
 times eight with a Chinese numeral. Asked for "the ceiling
 lights" from a room that has other lights, it and most of the others
 sometimes switch that room's instead (#90). `gemma4:12b`'s

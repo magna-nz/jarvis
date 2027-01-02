@@ -116,8 +116,6 @@ def minutes_said(said: object) -> int:
     text = re.sub(r" (from now|time|later)$", "", text)
     text = re.sub(r"^(about|around|roughly) ", "", text)
     total = _length(text)
-    # 2.05 hours is 123 minutes, whatever floating point makes of it.
-    total = None if total is None else round(total, 6)
     if total is None or total != round(total):
         raise _not_a_length()
     if not 1 <= total <= MAX_MINUTES:
@@ -165,7 +163,9 @@ def _length(text: str) -> float | None:
 def _number(words: str) -> float | None:
     # No leading nought and no more than three figures: "0700 hours" and
     # "1830 hours" are times of day, not lengths of time.
-    if re.fullmatch(r"(0|[1-9]\d{0,2})(\.\d{1,2})?", words):
+    # Of decimals only a half and the quarters: "1.30 hours" is more likely
+    # one hour thirty than 78 minutes.
+    if re.fullmatch(r"(0|[1-9]\d{0,2})(\.(5|25|75))?", words):
         return float(words)
     if words in _SMALL:
         return float(_SMALL[words])

@@ -442,13 +442,16 @@ def test_the_whole_description_reaches_the_model():
     assert len(" ".join(CREATE.split())) <= 1000
 
 
-async def test_twelve_at_night_is_not_made_noon_by_a_stray_word(tools, service):
-    with_word, _ = await call(
-        tools, "create", text="x", time="12", day="tomorrow", from_now="night"
-    )
+@pytest.mark.parametrize("time", ["12", "1230", "half past twelve"])
+async def test_twelve_at_night_is_not_made_noon_by_a_stray_word(tools, service, time):
+    # With no day the time's own rules give the next twelve; the word
+    # "night" added to it would give noon whatever the hour is now.
+    text, failed = await call(tools, "create", text="x", time=time, from_now="night")
+    assert not failed, text
     (made,) = reminders(service)
     await call(tools, "cancel", about="all")
-    without, _ = await call(tools, "create", text="x", time="12", day="tomorrow")
+    text, failed = await call(tools, "create", text="x", time=time)
+    assert not failed, text
     (same,) = reminders(service)
     assert made["due"] == same["due"]
 
@@ -476,10 +479,28 @@ async def test_but_only_when_it_is_plainly_one(tools, service, arguments):
     assert reminders(service) == []
 
 
-async def test_half_past_twelve_at_night_is_left_to_the_times_own_rules(tools, service):
-    await call(tools, "create", text="x", time="1230", day="tomorrow", from_now="night")
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        ({"time": "9am", "from_now": "3 days"}, "not both"),
+        ({"time": "noon", "from_now": "a week"}, "not both"),
+        ({"day": "Friday", "from_now": "two days"}, "not both"),
+        ({"time": "18 hours"}, "not a time"),
+        ({"time": "6h"}, "not a time"),
+        ({"from_now": "1.30 hours"}, "not a length of time"),
+    ],
+)
+async def test_a_length_of_time_that_could_mean_something_else_is_refused(
+    tools, service, arguments, message
+):
+    text, failed = await call(tools, "create", text="x", **arguments)
+    assert failed and message in text, text
+    assert reminders(service) == []
+
+
+async def test_minutes_where_the_time_of_day_goes_are_a_length_of_time(tools, service):
+    before = datetime.now()
+    text, failed = await call(tools, "create", text="x", time="20 minutes")
+    assert not failed, text
     (made,) = reminders(service)
-    await call(tools, "cancel", about="all")
-    await call(tools, "create", text="x", time="1230", day="tomorrow")
-    (same,) = reminders(service)
-    assert made["due"] == same["due"]
+    assert timedelta(minutes=19) < due(made) - before < timedelta(minutes=21)

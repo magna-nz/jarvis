@@ -4,11 +4,15 @@ Written by `uv run python -m evals.run`. Every request in `requests.toml` is
 asked several times; a run passes when what happened is what should have.
 Times are for the whole request on the machine that ran it.
 
+Only `qwen3:8b` with thinking off has been run since the reminders tool began
+taking a length of time as said. Every other row is from the tool before that,
+so its reminders column is not comparable.
+
 | Model | Thinking | All runs | Always right | Devices | State | Reminders | Answers | Median | 90% under |
 |---|---|---|---|---|---|---|---|---|---|
 | `gemma4:12b` | none | 97% (175/180) | 58/60 | 93% (67/72) | 100% (15/15) | 100% (57/57) | 100% (36/36) | 2348 ms | 6608 ms |
+| `qwen3:8b` | none | 97% (175/180) | 57/60 | 100% (72/72) | 100% (15/15) | 98% (56/57) | 89% (32/36) | 1340 ms | 1873 ms |
 | `qwen3:8b` | low | 96% (172/180) | 56/60 | 99% (71/72) | 100% (15/15) | 98% (56/57) | 83% (30/36) | 8092 ms | 21262 ms |
-| `qwen3:8b` | none | 93% (167/180) | 54/60 | 99% (71/72) | 100% (15/15) | 88% (50/57) | 86% (31/36) | 1362 ms | 1958 ms |
 | `qwen3:14b` | none | 91% (163/180) | 53/60 | 97% (70/72) | 40% (6/15) | 100% (57/57) | 83% (30/36) | 2474 ms | 3199 ms |
 | `qwen3.5:4b` | low | 82% (147/180) | 38/60 | 75% (54/72) | 40% (6/15) | 96% (55/57) | 89% (32/36) | 6317 ms | 13241 ms |
 | `qwen3.5:4b` | none | 70% (126/180) | 30/60 | 68% (49/72) | 13% (2/15) | 84% (48/57) | 75% (27/36) | 1454 ms | 2387 ms |
@@ -18,9 +22,9 @@ Times are for the whole request on the machine that ran it.
 
 `gemma4:12b` (thinking none) never got right: home-ceiling-lights-on-from-bedroom.
 
-`qwen3:8b` (thinking low) never got right: answer-sum, answer-wants-a-recipe.
+`qwen3:8b` (thinking none) never got right: answer-wants-a-recipe.
 
-`qwen3:8b` (thinking none) never got right: answer-wants-a-recipe, reminder-in-an-hour-and-a-half, reminder-tomorrow-quarter-to-nine.
+`qwen3:8b` (thinking low) never got right: answer-sum, answer-wants-a-recipe.
 
 `qwen3:14b` (thinking none) never got right: answer-wants-a-list, answer-wants-a-recipe, state-bed-light-from-kitchen, state-kitchen-light-off.
 
