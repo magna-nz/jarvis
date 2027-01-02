@@ -158,6 +158,32 @@ sequenceDiagram
 <h3>Home Assistant Voice PE</h3>
 <p>An open-source equivalent of an Echo Dot: two microphones, an audio-processing chip, on-device wake word, a small speaker, a 3.5mm output, a physical mute switch and Wi-Fi. It is built to talk to Home Assistant, which is why Home Assistant sits in the middle of this design.</p>
 
+<h3>What the puck does on its own</h3>
+<p>These are the puck's own features, as its maker describes them. None has been tried here yet: the puck has not arrived.</p>
+<div class="table-wrap"><table><thead><tr><th>Part</th><th>What it does</th></tr></thead><tbody>
+<tr><td>Wake word</td><td>Heard on the puck itself, so nothing is sent until it matches. It comes with "Okay Nabu", "Hey Jarvis" and "Hey Mycroft".</td></tr>
+<tr><td>Two microphones and an audio chip</td><td>Echo cancellation, removal of steady background noise, and automatic gain.</td></tr>
+<tr><td>Mute switch</td><td>A physical switch that cuts power to the microphones.</td></tr>
+<tr><td>Light ring</td><td>Shows when the puck is listening, and the volume.</td></tr>
+<tr><td>Dial and button</td><td>The dial sets the volume. The maker's page calls the centre button multipurpose and does not say more.</td></tr>
+<tr><td>Built-in speaker</td><td>For spoken replies. The maker says it is not meant for music.</td></tr>
+<tr><td>3.5mm stereo output</td><td>For a better speaker, and the way music is played.</td></tr>
+<tr><td>Wi-Fi and USB-C</td><td>2.4 GHz Wi-Fi only. Power is 5 V at 2 A over USB-C; no charger or cable is in the box.</td></tr>
+<tr><td>Grove port</td><td>For plugging in sensors. Not used in this design.</td></tr>
+</tbody></table></div>
+<p>Its firmware is open source, and it needs no cloud account when speech-to-text and text-to-speech run locally, as they do here.</p>
+
+<h3>What you can do through it with Jarvis</h3>
+<div class="table-wrap"><table><thead><tr><th>You can</th><th>State</th></tr></thead><tbody>
+<tr><td>Ask a question and hear the answer</td><td>Answering is built and works typed. Speaking and hearing wait for the puck.</td></tr>
+<tr><td>Switch devices, with "the lamp" meaning the one in your room</td><td>Built and works typed. By voice it waits for the puck, which is what tells Jarvis the room.</td></tr>
+<tr><td>Set, list and cancel reminders</td><td>Built and works typed. Jarvis speaking one aloud at its time waits for the puck.</td></tr>
+<tr><td>Set a timer</td><td>Home Assistant does this without the LLM, and the puck rings. Waits for the puck.</td></tr>
+<tr><td>Play music in the room, and stop it by voice</td><td>Designed, not built. Waits for the puck and a powered speaker.</td></tr>
+<tr><td>Ask a follow-up without the wake word</td><td>Designed for later, with more pucks.</td></tr>
+<tr><td>Mute the microphones, turn the volume</td><td>The puck's own switch and dial; nothing for Jarvis to build.</td></tr>
+</tbody></table></div>
+
 <h3>Why the speaker plugs into the puck</h3>
 <p>Echo cancellation only works on audio the puck itself is playing. A separate Wi-Fi speaker would sound better, but the puck could not subtract its sound, and the wake word would struggle whenever music was loud. A powered speaker on the puck's 3.5mm output keeps the music inside what the puck can cancel.</p>
 
