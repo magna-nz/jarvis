@@ -324,10 +324,32 @@ def create_app(
             pucks[body.room] = body.satellite_id
             while len(pucks) > _MAX_ROOMS:
                 pucks.pop(next(iter(pucks)))
-        try:
-            result = await orchestrator.converse(
-                body.text, session_id=body.session_id, room=body.room
+        gone = asyncio.Event()
+        turn = asyncio.create_task(
+            orchestrator.converse(
+                body.text, session_id=body.session_id, room=body.room, caller_gone=gone.is_set
             )
+        )
+        try:
+            if not await _finished_before_the_caller_left(request, turn):
+                # Nobody is waiting for the answer: it would be saved in the
+                # conversation without ever having been heard (issue #79).
+                gone.set()
+                turn.cancel()
+                await asyncio.wait({turn})
+                if turn.cancelled():
+                    return _error(499, "caller_gone", "the caller stopped waiting")
+                if turn.exception() is None:
+                    # It had finished in the same instant, and is saved.
+                    log.warning(
+                        "the caller gave up just as the answer was ready: it was saved to"
+                        " the conversation but may not have been heard"
+                    )
+            result = await turn
+        except asyncio.CancelledError:
+            # The service is stopping, or this request was cancelled.
+            turn.cancel()
+            raise
         except SessionsFull:
             log.warning("no room for another conversation")
             return _error(503, "busy", "too many conversations are in progress; try again")
@@ -437,6 +459,24 @@ def _for_our_tool_servers(settings: Settings) -> dict[str, str]:
     if os.environ.get("TZ"):
         env["TZ"] = os.environ["TZ"]
     return env
+
+
+async def _finished_before_the_caller_left(request: Request, turn: "asyncio.Task[Any]") -> bool:
+    """Waits for the turn, or for the caller to close the connection,
+    whichever is first. True if the turn is done."""
+
+    async def left() -> None:
+        # The body has been read, so the next thing to arrive is the
+        # connection closing.
+        while (await request.receive()).get("type") != "http.disconnect":
+            pass
+
+    watch = asyncio.create_task(left())
+    try:
+        await asyncio.wait({turn, watch}, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        watch.cancel()
+    return turn.done()
 
 
 def _error(status: int, code: str, message: str) -> JSONResponse:

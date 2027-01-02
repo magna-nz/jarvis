@@ -19,6 +19,8 @@ from .prompt import build_system_prompt
 from .sessions import SessionsFull, SessionStore
 from .tools import Tools
 
+log = logging.getLogger(__name__)
+
 # The per-turn timing line has a logger of its own, so it can be sent
 # somewhere else or switched off without touching the rest.
 turn_log = logging.getLogger("jarvis_orchestrator.turns")
@@ -56,6 +58,8 @@ class Timings:
     llm: float = 0.0
     llm_calls: int = 0
     tools: list[ToolTiming] = field(default_factory=list)
+    # What the turn is doing now, for the log if it is cut short.
+    stage: str = "waiting for the conversation"
 
     @property
     def total_ms(self) -> int:
@@ -136,13 +140,20 @@ class Orchestrator:
         self._clock = clock
 
     async def converse(
-        self, text: str, *, session_id: str | None = None, room: str | None = None
+        self,
+        text: str,
+        *,
+        session_id: str | None = None,
+        room: str | None = None,
+        caller_gone: Callable[[], bool] | None = None,
     ) -> TurnResult:
         """Answers one utterance. Raises LLMError if the LLM cannot, and
         SessionsFull if there is no room for another conversation.
 
         A failed turn leaves the session's history as it was, so the person
-        can simply ask again.
+        can simply ask again. So does a cancelled one: whoever cancels it
+        because the caller stopped waiting passes `caller_gone`, which says
+        so, and the log then says why the turn ended.
         """
         started = self._read_clock()
         timings = Timings()
@@ -163,6 +174,12 @@ class Orchestrator:
             raise
         except asyncio.CancelledError:
             outcome = "cancelled"
+            try:
+                gone = bool(caller_gone is not None and caller_gone())
+            except Exception:  # noqa: BLE001 - why it ended must not change how
+                gone = False
+            facts["cancelled_by"] = "caller" if gone else "service"
+            facts["stage"] = timings.stage
             raise
         finally:
             # Measuring and logging must never change what the turn returns
@@ -173,6 +190,8 @@ class Orchestrator:
                     # Given up on while still waiting for the session.
                     timings.wait = timings.total
                 _log_turn(outcome, timings, facts)
+                if facts.get("cancelled_by") == "caller":
+                    _log_given_up(timings, facts)
             except Exception:  # noqa: BLE001, S110 - there is nowhere left to report it
                 pass
 
@@ -210,6 +229,7 @@ class Orchestrator:
                 self._sessions.use(session_id) as session,
             ):
                 timings.wait = self._since(started)
+                timings.stage = "starting"
                 facts["held"] = True
                 facts["session"] = session.id
                 # The tools are fixed here for the whole turn: what the LLM is
@@ -227,6 +247,7 @@ class Orchestrator:
                     {"role": "user", "content": text},
                 ]
                 reply = await self._run(messages, specs, tools, room, timings)
+                timings.stage = "saving the answer"
                 if deadline.expired():
                     # Something refused to stop when told to and answered
                     # late. The caller has been given up on, so this is not
@@ -270,6 +291,7 @@ class Orchestrator:
             # call, so this loop runs at most max_tool_calls + 1 times.
             offered = specs if calls_made < self._max_tool_calls else []
             asked = self._read_clock()
+            timings.stage = f"waiting for the LLM (call {timings.llm_calls + 1})"
             try:
                 answer = await self._llm.complete(messages, offered or None)
             finally:
@@ -299,6 +321,7 @@ class Orchestrator:
                 else:
                     calls_made += 1
                     called = self._read_clock()
+                    timings.stage = f"in the tool {call.name[:80]}"
                     worked = False
                     try:
                         result = await tools.call(call.name, call.arguments, room=room)
@@ -337,4 +360,24 @@ def _log_turn(outcome: str, timings: Timings, facts: dict[str, Any]) -> None:
         "reply_chars": facts.get("reply_chars"),
         "exchanges": facts.get("exchanges"),
     }
+    if outcome == "cancelled":
+        # Who ended it, the caller or the service, and what it was doing.
+        line["cancelled_by"] = facts.get("cancelled_by")
+        line["stage"] = facts.get("stage")
     turn_log.info("turn %s", json.dumps(line, ensure_ascii=True))
+
+
+def _log_given_up(timings: Timings, facts: dict[str, Any]) -> None:
+    """A warning when the caller stopped waiting: how long it had been, what
+    the turn was doing, and which tools had finished, since what they did
+    stays done. Nothing that was said or answered."""
+    session = facts.get("session")
+    done = [tool.name for tool in timings.tools if tool.ok]
+    log.warning(
+        "the caller gave up after %d ms, %s: the turn was cancelled and nothing was saved"
+        " to conversation %s; tools that had already run: %s",
+        timings.total_ms,
+        json.dumps(str(facts.get("stage"))[:120], ensure_ascii=True),
+        json.dumps(session[:64] if isinstance(session, str) else None, ensure_ascii=True),
+        json.dumps(done, ensure_ascii=True) if done else "none",
+    )

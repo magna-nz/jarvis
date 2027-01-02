@@ -232,6 +232,7 @@ sequenceDiagram
 
 <h3>When the LLM fails</h3>
 <p>If the LLM cannot be reached or is too slow, the orchestrator answers 503; if the LLM returns an error or nothing usable, 502. A failed turn is not added to the conversation, so the same thing can simply be asked again. One caution: if a tool had already acted before the turn failed, asking again acts again.</p>
+<p>A caller that stops waiting cancels its turn. If Home Assistant gives up on a slow answer, the orchestrator stops asking the LLM and adds nothing to the conversation, so an answer nobody heard never becomes part of it. Anything a tool had already done stays done. The log records that the caller gave up, after how long, what the turn was doing at the time, and which tools had run.</p>
 
 <h3>How it is tested</h3>
 <p>The Jarvis agent has its own tests, which run it inside a real Home Assistant core against a stand-in orchestrator, and the platform's end-to-end test runs the whole path: a real Home Assistant, the agent, a real orchestrator and the real model.</p>

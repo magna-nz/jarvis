@@ -99,6 +99,20 @@ not a request for a conversation.
 A 503 is also the answer when every conversation allowed is in the middle of
 a turn (`"error": "busy"`).
 
+**A caller that stops waiting cancels its turn.** If the connection closes
+before the answer is ready (the caller timed out, or went away), the LLM
+call in progress is dropped, no more are made, and nothing is added to the
+conversation: an answer nobody heard is not part of it. What a tool had
+already done stays done, and a tool call in flight is abandoned. A warning
+says so, with no words from the request in it:
+
+```text
+WARNING jarvis_orchestrator.turn the caller gave up after 30012 ms, "waiting for the LLM (call 2)": the turn was cancelled and nothing was saved to conversation "803b…"; tools that had already run: ["demo__set_lamp"]
+```
+
+If the caller leaves in the instant the answer is ready, it is already
+saved; a warning says that too.
+
 Every error, 422 included, carries
 `{"error": "<code>", "message": "<what happened>"}`. A failed turn
 is not added to the conversation, so the same question can simply be asked
@@ -220,7 +234,8 @@ off.
 
 | Field | |
 |---|---|
-| `outcome` | `ok`, `llm_unavailable`, `llm_failed`, `busy`, `cancelled` (the service was stopping) or `error` |
+| `outcome` | `ok`, `llm_unavailable`, `llm_failed`, `busy`, `cancelled` or `error` |
+| `cancelled_by`, `stage` | Only when cancelled: `caller` (it stopped waiting) or `service` (it was stopping), and what the turn was doing |
 | `total_ms` | The whole request |
 | `wait_ms` | Waiting for an earlier request in the same conversation to finish |
 | `llm_ms`, `llm_calls` | Time in the LLM, and how many times it was asked |
