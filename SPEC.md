@@ -133,6 +133,12 @@ every conversation allowed is in the middle of a turn. Every error carries
 added to the conversation, so the same thing can be asked again. If a tool had
 already acted before the turn failed, asking again acts again.
 
+A caller that stops waiting, by closing the connection or timing out,
+cancels its turn: the LLM is not asked again, and nothing is added to the
+conversation, since an answer nobody heard is not part of it. What a tool
+had already done stays done. The log says that the caller gave up, after
+how long, what the turn was doing, and which tools had run.
+
 The orchestrator sends the API's standard `reasoning_effort` field, set to
 `none` by default, so that a reasoning model does not think before a spoken
 reply. On `qwen3:8b` that is the difference between under one second and over
