@@ -121,6 +121,11 @@ async def test_a_time_of_day_sent_with_a_length_of_time_is_not_used(tools, servi
     ("arguments", "hour", "minute"),
     [
         ({"time": "quarter to nine", "day": "tomorrow", "from_now": "morning"}, 8, 45),
+        # Without the stray word, three tomorrow is the afternoon.
+        ({"time": "3", "day": "tomorrow", "from_now": "morning"}, 3, 0),
+        ({"time": "7", "day": "tomorrow", "from_now": "a.m."}, 7, 0),
+        ({"time": "7", "day": "tomorrow", "from_now": "pm"}, 19, 0),
+        ({"time": "8 p. m.", "day": "tomorrow", "from_now": "morning"}, 20, 0),
         ({"time": "quarter to nine", "day": "tomorrow", "from_now": "in the evening"}, 20, 45),
         ({"time": "8", "day": "tomorrow", "from_now": "night"}, 20, 0),
         # The time or the day already says which half: the stray word adds nothing.
@@ -153,7 +158,7 @@ async def test_nought_is_no_length_of_time(tools, service):
 
 
 async def test_true_is_not_a_number_of_minutes(tools, service):
-    text, failed = await call(tools, "create", text="ring Mum", from_now=True)
+    text, failed = await call(tools, "create", text="ring Mum", time="6pm", from_now=True)
     assert failed
     assert reminders(service) == []
 
@@ -172,6 +177,12 @@ async def test_the_room_is_kept_and_the_words_are_tidied(tools, service):
         ({"text": "ring Mum", "from_now": "6"}, "not a length of time"),
         ({"text": "ring Mum", "from_now": "soon"}, "not a length of time"),
         ({"text": "ring Mum", "from_now": -5}, "number of minutes"),
+        ({"text": "ring Mum", "time": "9", "day": "tonight", "from_now": 9}, "not both"),
+        ({"text": "ring Mum", "time": "6", "from_now": 6}, "not both"),
+        (
+            {"text": "ring Mum", "time": "7", "day": "tomorrow", "from_now": "0700 hours"},
+            "not a length of time",
+        ),
         ({"text": "  ", "from_now": 5}, "something to say"),
         ({"text": "x" * 300, "from_now": 5}, "200 characters"),
     ],
@@ -417,3 +428,43 @@ def test_which_words_count_as_the_same(a, b, same):
 
     assert _same_word(a, b) is same
     assert _same_word(b, a) is same
+
+
+def test_the_whole_description_reaches_the_model():
+    # The orchestrator keeps the first thousand characters of a description.
+    from jarvis_orchestrator.reminder_tools import CREATE
+
+    assert len(" ".join(CREATE.split())) <= 1000
+
+
+async def test_twelve_at_night_is_not_made_noon_by_a_stray_word(tools, service):
+    with_word, _ = await call(
+        tools, "create", text="x", time="12", day="tomorrow", from_now="night"
+    )
+    (made,) = reminders(service)
+    await call(tools, "cancel", about="all")
+    without, _ = await call(tools, "create", text="x", time="12", day="tomorrow")
+    (same,) = reminders(service)
+    assert made["due"] == same["due"]
+
+
+async def test_a_length_of_time_where_the_time_of_day_goes_is_still_one(tools, service):
+    before = datetime.now()
+    text, failed = await call(tools, "create", text="check the washing", time="1 hour and a half")
+    assert not failed, text
+    (made,) = reminders(service)
+    assert timedelta(minutes=89) < due(made) - before < timedelta(minutes=91)
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"time": "1 hour and a half", "day": "tomorrow"},
+        {"time": "90"},
+        {"time": "whenever"},
+    ],
+)
+async def test_but_only_when_it_is_plainly_one(tools, service, arguments):
+    text, failed = await call(tools, "create", text="check the washing", **arguments)
+    assert failed, text
+    assert reminders(service) == []

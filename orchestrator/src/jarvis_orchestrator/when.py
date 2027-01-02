@@ -65,22 +65,25 @@ def minutes_from_now(in_minutes: object) -> int:
 
 
 _SMALL = {
-    "a": 1, "an": 1, "zero": 0, "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16,
+    "a": 1, "an": 1, "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16,
     "seventeen": 17, "eighteen": 18, "nineteen": 19, "couple": 2, "a couple": 2,
     "a couple of": 2, "couple of": 2,
 } | _NUMBERS  # fmt: skip
 _TENS = {"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70,
          "eighty": 80, "ninety": 90}  # fmt: skip
 _UNITS = {
-    "minute": 1, "minutes": 1, "min": 1, "mins": 1, "m": 1,
-    "hour": 60, "hours": 60, "hr": 60, "hrs": 60, "h": 60,
+    "minute": 1, "minutes": 1, "min": 1, "mins": 1,
+    "hour": 60, "hours": 60, "hr": 60, "hrs": 60,
     "day": 1440, "days": 1440, "week": 10080, "weeks": 10080,
 }  # fmt: skip
 _FRACTIONS = {"a half": 0.5, "half": 0.5, "a quarter": 0.25, "three quarters": 0.75}
-_NOT_A_LENGTH = WhenError(
-    "That is not a length of time that can be used. Give it as said, like "
-    '"20 minutes", "two hours" or "an hour and a half".'
-)
+
+
+def _not_a_length() -> WhenError:
+    return WhenError(
+        "That is not a length of time that can be used. Give it as said, like "
+        '"20 minutes", "two hours" or "an hour and a half".'
+    )
 
 
 def minutes_said(said: object) -> int:
@@ -89,24 +92,32 @@ def minutes_said(said: object) -> int:
     a small model makes "an hour and a half" 108 minutes, or 180, or 1080.
 
     A whole number is taken as minutes. Words must name their unit: a bare
-    "6" is more likely an hour of the day put in the wrong place."""
+    "6" is more likely an hour of the day put in the wrong place. Anything
+    that is not plainly a length of time is refused, and so is one that is
+    not a whole number of minutes: a wrong moment is worse than a question."""
     if isinstance(said, bool):
-        raise _NOT_A_LENGTH
+        raise _not_a_length()
     if isinstance(said, int):
         return minutes_from_now(said)
     if not isinstance(said, str) or len(said) > 60:
-        raise _NOT_A_LENGTH
-    text = re.sub(r"[,]|\.(?!\d)", " ", said.lower().replace("-", " "))
+        raise _not_a_length()
+    text = said.lower()
+    # A minus sign is not a hyphen: "-20 minutes" is not twenty minutes.
+    if re.search(r"(^|\s)[-\u2212]\s*\d", text):
+        raise _not_a_length()
+    text = re.sub(r"[,]|\.(?!\d)", " ", text.replace("-", " "))
+    # "2h", "1h30m": a letter for the unit only straight after a figure.
+    text = re.sub(r"(\d) ?h(?![a-z])", r"\1 hours ", text)
+    text = re.sub(r"(\d) ?m(?![a-z])", r"\1 minutes ", text)
     text = re.sub(r"(\d)([a-z])", r"\1 \2", text)
-    text = re.sub(r"([a-z])(\d)", r"\1 \2", text)
     text = " ".join(text.split())
     text = re.sub(r"^in ", "", text)
     text = re.sub(r" (from now|time|later)$", "", text)
     text = re.sub(r"^(about|around|roughly) ", "", text)
     total = _length(text)
-    if total is None or total != total or total in (float("inf"),):
-        raise _NOT_A_LENGTH
-    if not 1 <= round(total) <= MAX_MINUTES:
+    if total is None or total != round(total):
+        raise _not_a_length()
+    if not 1 <= total <= MAX_MINUTES:
         raise WhenError("That is not a number of minutes from now that can be used.")
     return round(total)
 
@@ -114,10 +125,6 @@ def minutes_said(said: object) -> int:
 def _length(text: str) -> float | None:
     """Minutes in a length of time in words, or None if it is not one."""
     fractions = "|".join(_FRACTIONS)
-    # "half an hour", "a quarter of an hour", "three quarters of an hour".
-    if match := re.fullmatch(rf"({fractions}) (?:of )?(?:an? )?([a-z]+)", text):
-        unit = _UNITS.get(match[2])
-        return None if unit is None else _FRACTIONS[match[1]] * unit
     # "two and a half hours".
     if match := re.fullmatch(rf"(.+) and ({fractions}) ([a-z]+)", text):
         number, unit = _number(match[1]), _UNITS.get(match[3])
@@ -127,22 +134,35 @@ def _length(text: str) -> float | None:
     if match := re.fullmatch(rf"(.+ ([a-z]+)) and ({fractions})", text):
         rest, unit = _length(match[1]), _UNITS.get(match[2])
         return None if rest is None or unit is None else rest + _FRACTIONS[match[3]] * unit
-    # "an hour", "1 hour 30 minutes", "an hour and twenty minutes".
+    # "an hour", "one hour thirty minutes", "half an hour and ten minutes".
     total, seen = 0.0, []
-    for part in re.split(r" and |(?<=[a-z]) (?=\d)", text):
-        match = re.fullmatch(r"(.+) ([a-z]+)", part)
-        unit = _UNITS.get(match[2]) if match else None
-        number = _number(match[1]) if match else None
-        if unit is None or number is None or unit in seen:
-            return None
-        seen.append(unit)
-        total += number * unit
+    for part in text.split(" and "):
+        # "half an hour", "a quarter of an hour", "three quarters of an hour".
+        if match := re.fullmatch(rf"({fractions}) (?:of )?(?:an? )?([a-z]+)", part):
+            groups = [(_FRACTIONS[match[1]], _UNITS.get(match[2]))]
+        else:
+            groups, words = [], []
+            for word in part.split():
+                if word in _UNITS and words:
+                    groups.append((_number(" ".join(words)), _UNITS[word]))
+                    words = []
+                else:
+                    words.append(word)
+            if words or not groups:
+                return None
+        for number, unit in groups:
+            if number is None or unit is None or unit in seen:
+                return None
+            seen.append(unit)
+            total += number * unit
     # Largest first, as anyone says it: "twenty minutes and an hour" is not trusted.
     return total if seen == sorted(seen, reverse=True) else None
 
 
 def _number(words: str) -> float | None:
-    if re.fullmatch(r"\d{1,5}(\.\d{1,2})?", words):
+    # No leading nought and no more than three figures: "0700 hours" and
+    # "1830 hours" are times of day, not lengths of time.
+    if re.fullmatch(r"(0|[1-9]\d{0,2})(\.\d{1,2})?", words):
         return float(words)
     if words in _SMALL:
         return float(_SMALL[words])

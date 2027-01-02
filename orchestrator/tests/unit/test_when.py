@@ -176,6 +176,10 @@ def test_nothing_but_a_when_error_is_ever_raised():
         ("an hour and twenty minutes", 80),
         ("1 hour 30 minutes", 90),
         ("1h30m", 90),
+        ("2h", 120),
+        ("one hour thirty minutes", 90),
+        ("an hour twenty minutes", 80),
+        ("half an hour and ten minutes", 40),
         ("1.5 hours", 90),
         ("45 mins", 45),
         ("forty-five minutes", 45),
@@ -192,10 +196,23 @@ def test_a_length_of_time_as_it_is_said(said, minutes):
 
 @pytest.mark.parametrize(
     "said",
-    ["", "6", "90", "ten", "soon", "thirty seconds", "twenty minutes and an hour", "2 hours 15",
+    ["a.m.", "a m", "p.m.", "am", "-20 minutes", "1 hour -30 minutes", "0700 hours",
+     "1830 hours", "a minute and a half", "two and a half minutes",
+     "three quarters of a minute", "m", "h", "an h", "morning", "zero minutes",
+     "", "6", "90", "ten", "soon", "thirty seconds", "twenty minutes and an hour", "2 hours 15",
      "an hour and an hour", "six o'clock", "half past six", "0 minutes", "x" * 61, 0, -5, True,
      10**9, None, 1.5, ["20 minutes"], "9" * 5 + " weeks"],
 )  # fmt: skip
 def test_what_is_not_a_length_of_time(said):
     with pytest.raises(WhenError):
         minutes_said(said)
+
+
+def test_each_refusal_is_its_own():
+    # One shared exception would gather the traceback of every call.
+    errors = []
+    for _ in range(2):
+        with pytest.raises(WhenError) as caught:
+            minutes_said("soon")
+        errors.append(caught.value)
+    assert errors[0] is not errors[1]
