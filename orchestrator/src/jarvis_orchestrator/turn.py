@@ -215,6 +215,10 @@ class Orchestrator:
                 # The tools are fixed here for the whole turn: what the LLM is
                 # shown is exactly what its calls can reach.
                 tools = self._snapshot()
+                # A call is put right from what was said, so the tools hear it.
+                hearing = getattr(tools, "hearing", None)
+                if hearing is not None:
+                    tools = hearing(text)
                 specs = tools.specs() if tools else []
                 system = build_system_prompt(room=room, now=self._now(), has_tools=bool(specs))
                 messages: list[Message] = [

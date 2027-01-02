@@ -17,6 +17,7 @@ and a read that fails leaves the last list in place.
 import asyncio
 import json
 import logging
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -174,6 +175,129 @@ def named_not_in(
         return arguments
     named = {key: value for key, value in arguments.items() if key != "area"}
     named["name"] = found[0][1]
+    return named
+
+
+# Words for a kind of thing, which by themselves name no one device.
+_KINDS = frozenset(
+    [
+        "lamp",
+        "lamps",
+        "light",
+        "lights",
+        "switch",
+        "switches",
+        "fan",
+        "fans",
+        "plug",
+        "plugs",
+        "socket",
+        "sockets",
+        "blind",
+        "blinds",
+        "cover",
+        "covers",
+        "lock",
+        "locks",
+        "the",
+        "a",
+        "an",
+        "my",
+        "our",
+    ]
+)
+# Every word that may stand round a device's name in a request for that
+# device and nothing else. Any other word and the call is left alone: it
+# may name another thing, a place, or what to leave as it is.
+_AROUND = frozenset(
+    [
+        "turn", "switch", "put", "flick", "set", "dim", "brighten", "on", "off", "up", "down",
+        "to", "the", "my", "our", "please", "can", "could", "would", "will", "you", "jarvis",
+        "hey", "ok", "okay", "now", "for", "me", "just", "a", "bit", "little", "is", "are",
+        "percent", "i", "want", "need", "id", "lets", "thanks", "thank",
+    ]
+)  # fmt: skip
+# Longer than this is not a plain request for one thing.
+_MAX_SAID = 200
+
+
+def _words(text: str) -> str:
+    """Folded, with anything that is not a letter or a figure made a space,
+    and a space at each end: so that one can be looked for in another by
+    whole words."""
+    return " " + " ".join(re.sub(r"[^\w]|_", " ", text.casefold().replace("'", "")).split()) + " "
+
+
+def named_in_words(
+    devices: Sequence[Device],
+    arguments: dict[str, Any],
+    said: str | None,
+    *,
+    room: str | None = None,
+) -> dict[str, Any]:
+    """Puts right a call for the things of a kind where the person is, when
+    they named one device: "put the ceiling lights on", said in the bedroom,
+    sent as the lights in the Bedroom.
+
+    Only when there is one thing it can be. The call names no device, says
+    which kind, and gives no area or the room the request came from. What
+    was said holds the whole name of exactly one device, of that kind, and
+    nothing else but the words of asking for it: any other word may name
+    another thing, a place, or what to leave alone, and the call is left as
+    it came. So is one that names a place, and a name made only of words
+    for a kind ("Lamp") is not a name to go by. The call then names that
+    device and no area: it may be in another room.
+    """
+    if not devices or not isinstance(arguments, dict) or not isinstance(said, str):
+        return arguments
+    if arguments.get("name") not in (None, "") or arguments.get("floor") not in (None, ""):
+        return arguments
+    area = arguments.get("area")
+    if area not in (None, ""):
+        if not isinstance(area, str) or not isinstance(room, str):
+            return arguments
+        if _folded(area) != _folded(room):
+            return arguments
+    given = arguments.get("domain")
+    domains = [given] if isinstance(given, str) else given
+    if not domains or not isinstance(domains, list):
+        return arguments
+    if not all(isinstance(domain, str) and domain.strip() for domain in domains):
+        return arguments
+    if len(said) > _MAX_SAID:
+        return arguments
+    words = _words(said)
+    # A place was said: the call may be for that place, whatever is named.
+    places = {area for device in devices for area in device.areas}
+    if isinstance(room, str):
+        places.add(room)
+    if any(_words(place).strip() and _words(place) in words for place in places):
+        return arguments
+    found: list[tuple[Device, str]] = []
+    for device in devices:
+        # By the longest of its names that was said.
+        fits = sorted((n for n in device.names if _words(n) in words), key=len, reverse=True)
+        if fits:
+            found.append((device, fits[0]))
+    # One device of any kind: a second name is a second thing asked for.
+    if len(found) != 1:
+        return arguments
+    device, name = found[0]
+    # Part of a longer name: "the ceiling lights" may be the Main Ceiling
+    # Lights of the room it was said in.
+    if any(
+        _words(name) in _words(longer) and _words(longer) != _words(name)
+        for other in devices
+        for longer in other.names
+    ):
+        return arguments
+    if device.domain not in domains or set(_words(name).split()) <= _KINDS:
+        return arguments
+    rest = words.replace(_words(name), " ", 1).split()
+    if not all(word in _AROUND or word.isdigit() for word in rest):
+        return arguments
+    named = {key: value for key, value in arguments.items() if key != "area"}
+    named["name"] = name
     return named
 
 

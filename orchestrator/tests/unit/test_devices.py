@@ -5,7 +5,13 @@ import json
 
 import pytest
 
-from jarvis_orchestrator.devices import Device, Devices, named_not_in, parse_live_context
+from jarvis_orchestrator.devices import (
+    Device,
+    Devices,
+    named_in_words,
+    named_not_in,
+    parse_live_context,
+)
 
 # As Home Assistant's tool answers, attributes and all.
 ANSWER = json.dumps(
@@ -190,6 +196,130 @@ def test_the_room_the_request_came_from_is_a_room():
 def test_with_no_list_nothing_is_changed():
     arguments = {"area": "Ceiling", "domain": ["light"]}
     assert named_not_in([], arguments) is arguments
+
+
+IN_BEDROOM = {"area": "Bedroom", "domain": ["light"]}
+CEILING = {"name": "Ceiling Lights", "domain": ["light"]}
+
+
+@pytest.mark.parametrize(
+    ("said", "arguments", "expected"),
+    [
+        ("Put the ceiling lights on.", IN_BEDROOM, CEILING),
+        ("put the CEILING   lights on", IN_BEDROOM, CEILING),
+        ("Turn on the ceiling-lights, please!", IN_BEDROOM, CEILING),
+        ("Hey Jarvis, could you switch the ceiling lights off for me?", IN_BEDROOM, CEILING),
+        ("Set the ceiling lights to 40 percent", IN_BEDROOM, CEILING),
+        ("Are the ceiling lights on?", IN_BEDROOM, CEILING),
+        # No area in the call, or text for the domain: all the same.
+        ("ceiling lights off", {"domain": ["light"]}, CEILING),
+        ("ceiling lights off", {"domain": "light"}, {"name": "Ceiling Lights", "domain": "light"}),
+        # By any of its names, and the call gets the one that was said.
+        ("the reading lamp please", IN_BEDROOM, {"name": "Reading Lamp", "domain": ["light"]}),
+        # What else is in the call stays.
+        ("dim the ceiling lights", {**IN_BEDROOM, "brightness": 40}, {**CEILING, "brightness": 40}),
+        ("Turn the desk fan off.", {"area": "Bedroom", "domain": ["fan"]},
+         {"name": "Desk Fan", "domain": ["fan"]}),
+        # Not the whole name, or not as whole words.
+        ("Put the ceiling light on.", IN_BEDROOM, None),
+        ("Put the lights on.", IN_BEDROOM, None),
+        ("the subceiling lights", IN_BEDROOM, None),
+        ("ceiling and lights", IN_BEDROOM, None),
+        # A kind of thing names no one device, though one answers to it.
+        ("Turn on the lamp.", IN_BEDROOM, None),
+        # Another kind of thing than the call is for.
+        ("Turn the desk fan off.", IN_BEDROOM, None),
+        # Two devices of the name, or two names said, of whatever kind.
+        ("the hall lamp", IN_BEDROOM, None),
+        ("the ceiling lights the desk lamp", IN_BEDROOM, None),
+        ("Turn off the ceiling lights and the desk fan.", IN_BEDROOM, None),
+        # Any word that is not part of asking for the one thing.
+        ("Turn off everything except the ceiling lights.", IN_BEDROOM, None),
+        ("Turn off the lights but not the ceiling lights.", IN_BEDROOM, None),
+        ("All the lights and the ceiling lights.", IN_BEDROOM, None),
+        ("The ceiling lights and the lights here.", IN_BEDROOM, None),
+        ("Turn off the kitchen lights, leave the ceiling lights on.", IN_BEDROOM, None),
+        ("Turn off the ceiling lights, then turn on the bedroom lights.", IN_BEDROOM, None),
+        ("Turn off the kitchen ceiling lights.", IN_BEDROOM, None),
+        ("Are any lights on besides the ceiling lights?", IN_BEDROOM, None),
+        ("Don't turn off the ceiling lights.", IN_BEDROOM, None),
+        ("Turn them off and turn on the ceiling lights.", IN_BEDROOM, None),
+        ("Turn the ceiling lights back on.", IN_BEDROOM, None),
+        # A place was said, though a device is named after it.
+        ("Turn off the galley lamp.", IN_BEDROOM, None),
+        ("Turn off the bedroom ceiling lights.", IN_BEDROOM, None),
+        # No kind was really given.
+        ("ceiling lights", {"area": "Bedroom", "domain": ""}, None),
+        ("ceiling lights", {"area": "Bedroom", "domain": [""]}, None),
+        ("ceiling lights " + "please " * 40, IN_BEDROOM, None),
+        # The call is for somewhere other than where the person is.
+        ("Turn off the ceiling lights.", {"area": "Kitchen", "domain": ["light"]}, None),
+        ("Turn off the ceiling lights.", {"area": 5, "domain": ["light"]}, None),
+        ("ceiling lights off", {"floor": "Up", "domain": ["light"]}, None),
+        # The call already names a device, or says no kind.
+        ("ceiling lights", {"name": "Desk Lamp", "domain": ["light"]}, None),
+        ("ceiling lights", {"area": "Bedroom"}, None),
+        ("ceiling lights", {"area": "Bedroom", "domain": []}, None),
+        ("ceiling lights", {"area": "Bedroom", "domain": [1]}, None),
+        ("ceiling lights", {"area": "Bedroom", "domain": {"a": 1}}, None),
+        # Nothing was said, or not in words.
+        ("", IN_BEDROOM, None),
+        (None, IN_BEDROOM, None),
+        (5, IN_BEDROOM, None),
+    ],
+)  # fmt: skip
+def test_a_device_named_in_what_was_said_is_the_one_called(said, arguments, expected):
+    before = dict(arguments)
+    got = named_in_words(HOUSE, arguments, said, room=" bedroom ")
+    assert got == (arguments if expected is None else expected)
+    assert arguments == before
+
+
+def test_an_area_in_the_call_counts_only_as_the_room_the_request_came_from():
+    assert named_in_words(HOUSE, IN_BEDROOM, "ceiling lights off") is IN_BEDROOM
+    assert named_in_words(HOUSE, IN_BEDROOM, "ceiling lights off", room="Kitchen") is IN_BEDROOM
+
+
+def test_a_device_that_answers_to_a_kind_is_still_a_second_device():
+    house = [device("Desk Lamp", "Study"), device("Floor Light, Lamp", "Hall")]
+    assert named_in_words(house, IN_BEDROOM, "the desk lamp", room="Bedroom") is IN_BEDROOM
+
+
+@pytest.mark.parametrize("names", ["Desk, Desk Lamp", "Desk Lamp, Desk"])
+def test_the_longest_name_that_was_said_is_the_one_used(names):
+    house = [device(names, "Study")]
+    assert named_in_words(house, IN_BEDROOM, "turn off the desk lamp", room="Bedroom") == {
+        "name": "Desk Lamp",
+        "domain": ["light"],
+    }
+
+
+def test_a_name_that_is_part_of_a_longer_name_is_not_gone_by():
+    house = [device("Ceiling Lights", "Kitchen"), device("Main Ceiling Lights", "Bedroom")]
+    said = "Turn on the ceiling lights."
+    assert named_in_words(house, IN_BEDROOM, said, room="Bedroom") is IN_BEDROOM
+
+
+@pytest.mark.parametrize(
+    "said",
+    ["I like the ceiling lights on", "We have the ceiling lights on",
+     "Turn on the ceiling lights at 7"],
+)  # fmt: skip
+def test_words_that_are_not_asking_for_it_now_change_nothing(said):
+    assert named_in_words(HOUSE, IN_BEDROOM, said, room="Bedroom") is IN_BEDROOM
+
+
+def test_an_area_sharing_a_word_with_a_device_does_not_hide_the_device():
+    house = [*HOUSE, device("Nook Light", "Reading Nook")]
+    assert named_in_words(house, IN_BEDROOM, "the reading lamp", room="Bedroom") == {
+        "name": "Reading Lamp",
+        "domain": ["light"],
+    }
+
+
+def test_with_no_list_what_was_said_changes_nothing():
+    assert named_in_words([], IN_BEDROOM, "the ceiling lights", room="Bedroom") is IN_BEDROOM
+    assert named_in_words(HOUSE, None, "the ceiling lights", room="Bedroom") is None
 
 
 class FakeServer:

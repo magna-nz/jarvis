@@ -47,7 +47,7 @@ brain that runs the LLM and its tools) and the **tool servers** it calls.
 | Brain | Own orchestrator service | This is the part worth owning: prompts, tools, memory, behaviour |
 | Tools | MCP servers | A standard contract; Home Assistant already ships an MCP server |
 | LLM serving | Ollama, behind an OpenAI-compatible endpoint | Runs on both the PC and the Mac; the orchestrator does not care which |
-| Model | `qwen3:8b`, with thinking off | Measured, not guessed: 97% of sixty real requests right at a median of 1.3 seconds, the fastest of the accurate ones. See [5.2](#52-orchestrator-to-llm) |
+| Model | `qwen3:8b`, with thinking off | Measured, not guessed: 98% of sixty real requests right at a median of 1.4 seconds, the fastest of the accurate ones. See [5.2](#52-orchestrator-to-llm) |
 | Server | PC with an RTX 3080 Ti (12 GB), on 24/7 | Fast enough for speech and an 8–12B model together |
 | Music | Music Assistant with Spotify, played through the puck's 3.5mm output | Audio the puck plays is audio it can cancel, so it still hears "stop" |
 
@@ -162,7 +162,7 @@ result.
 | Model | Thinking | Runs right | Requests always right | Median | 90% under |
 |---|---|---|---|---|---|
 | `gemma4:12b` | off | 97% | 58 of 60 | 2.3 s | 6.6 s |
-| **`qwen3:8b`** | **off** | **97%** | **57 of 60** | **1.3 s** | **1.9 s** |
+| **`qwen3:8b`** | **off** | **98%** | **58 of 60** | **1.4 s** | **1.8 s** |
 | `qwen3:8b` | low | 96% | 56 of 60 | 8.1 s | 21.3 s |
 | `qwen3:14b` | off | 91% | 53 of 60 | 2.5 s | 3.2 s |
 | `qwen3.5:4b` | low | 82% | 38 of 60 | 6.3 s | 13.2 s |
@@ -187,15 +187,18 @@ That is what happened. In the comparison the chosen model got 93% of runs
 right, and never "in an hour and a half" (it made no reminder) or "quarter
 to nine" (it set 9:45). The reminders tool now takes both as said
 ([6.3](#63-reminders)), and the model's row in the table is from a run after
-that change: 97%, level with `gemma4:12b`. The other rows are from before it,
+that change and the one to device control below: 98%, a point above
+`gemma4:12b`'s. The other rows are from before it,
 so their reminders are not comparable; four of those models are no longer
 installed to run again.
 
-What the chosen model still gets wrong every time: "how do I boil an egg"
+What the chosen model still gets wrong most times: "how do I boil an egg"
 (it says it cannot help). Two times in three it answers seven
 times eight with a Chinese numeral. Asked for "the ceiling
 lights" from a room that has other lights, it and most of the others
-sometimes switch that room's instead (#90). `gemma4:12b`'s
+sometimes switched that room's instead, and `gemma4:12b` always did; the
+orchestrator now calls the device that was named ([6.4](#64-device-control)).
+`gemma4:12b`'s
 own fault is the worse kind: told "I think I left the kitchen lights on", it
 turned them off unasked two times in three.
 
@@ -380,7 +383,14 @@ every five minutes. Home Assistant's tools find a device by its exact name or
 by area and kind, and a small model sends "the ceiling lights" as the lights
 in an area called Ceiling. When no area has that name and exactly one device
 of that kind has a name starting with it, the orchestrator names that device
-in the call. The list is not given to the LLM: measured, it made the model
+in the call. The same list puts right a call for the wrong room: "put the
+ceiling lights on", said in the bedroom, is sent as the lights in the
+Bedroom. When a call names no device and is for the room the request came
+from, and what was said holds the whole name of exactly one device and
+nothing else but the words of asking for it ("turn", "the", "on",
+"please"), that device is called, wherever it is. Any other word leaves the
+call as it came: it may name another thing, a place, or what to leave
+alone. The list is not given to the LLM: measured, it made the model
 pick devices off the list for plain requests like "the lamp".
 
 ### 6.5 Music

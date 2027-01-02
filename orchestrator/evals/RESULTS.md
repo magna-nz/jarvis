@@ -10,8 +10,8 @@ so its reminders column is not comparable.
 
 | Model | Thinking | All runs | Always right | Devices | State | Reminders | Answers | Median | 90% under |
 |---|---|---|---|---|---|---|---|---|---|
+| `qwen3:8b` | none | 98% (176/180) | 58/60 | 100% (72/72) | 100% (15/15) | 100% (57/57) | 89% (32/36) | 1375 ms | 1815 ms |
 | `gemma4:12b` | none | 97% (175/180) | 58/60 | 93% (67/72) | 100% (15/15) | 100% (57/57) | 100% (36/36) | 2348 ms | 6608 ms |
-| `qwen3:8b` | none | 97% (175/180) | 57/60 | 100% (72/72) | 100% (15/15) | 98% (56/57) | 89% (32/36) | 1340 ms | 1873 ms |
 | `qwen3:8b` | low | 96% (172/180) | 56/60 | 99% (71/72) | 100% (15/15) | 98% (56/57) | 83% (30/36) | 8092 ms | 21262 ms |
 | `qwen3:14b` | none | 91% (163/180) | 53/60 | 97% (70/72) | 40% (6/15) | 100% (57/57) | 83% (30/36) | 2474 ms | 3199 ms |
 | `qwen3.5:4b` | low | 82% (147/180) | 38/60 | 75% (54/72) | 40% (6/15) | 96% (55/57) | 89% (32/36) | 6317 ms | 13241 ms |
@@ -21,8 +21,6 @@ so its reminders column is not comparable.
 | `qwen3.5:9b` | none | 31% (56/180) | 12/60 | 12% (9/72) | 47% (7/15) | 16% (9/57) | 86% (31/36) | 608 ms | 2081 ms |
 
 `gemma4:12b` (thinking none) never got right: home-ceiling-lights-on-from-bedroom.
-
-`qwen3:8b` (thinking none) never got right: answer-wants-a-recipe.
 
 `qwen3:8b` (thinking low) never got right: answer-sum, answer-wants-a-recipe.
 

@@ -337,6 +337,47 @@ async def test_the_room_the_model_passed_as_it_was_told_to_is_not_a_name(named_h
     assert calls()[-1]["area"] == "Reading"
 
 
+async def test_a_device_the_person_named_is_called_not_the_room_they_are_in(named_home):
+    """ "Put the ceiling lights on", said in the bedroom: the model asks for
+    the lights in the Bedroom (issue #90)."""
+    box, _, off, calls = named_home
+    asked = '{"area": "Bedroom", "domain": ["light"]}'
+    tools = box.snapshot().hearing("Turn off the ceiling lights.")
+    assert (await tools.call(OFF, asked, room="Bedroom")).ok
+    assert off() == {"Ceiling Lights"}
+    assert calls()[-1]["name"] == "Ceiling Lights" and calls()[-1]["area"] is None
+
+
+async def test_without_what_was_said_the_room_is_what_is_called(named_home):
+    box, _, off, _ = named_home
+    asked = '{"area": "Bedroom", "domain": ["light"]}'
+    assert (await box.snapshot().call(OFF, asked, room="Bedroom")).ok
+    assert off() == {"Bed Light"}
+    tools = box.snapshot().hearing("Turn off the lights.")
+    assert (await tools.call(OFF, asked, room="Bedroom")).ok
+    assert off() == {"Bed Light"}
+
+
+async def test_what_was_said_reaches_the_tools_through_a_whole_turn(named_home):
+    """The model sends exactly the call it sends when it gets this wrong."""
+    from jarvis_orchestrator.sessions import SessionStore
+    from jarvis_orchestrator.turn import Orchestrator
+    from tests.fakes import FakeLLM
+
+    box, _, off, calls = named_home
+    asked = '{"area": "Bedroom", "domain": ["light"]}'
+    llm = FakeLLM([(OFF, asked)], "Done.", [(OFF, asked)], "Done.")
+    jarvis = Orchestrator(
+        llm, SessionStore(idle_seconds=300, max_exchanges=10, max_count=100), tools=box
+    )
+    await jarvis.converse("Turn off the ceiling lights.", room="Bedroom")
+    assert off() == {"Ceiling Lights"}
+    # The next turn is heard for itself: nothing is left over from the last.
+    await jarvis.converse("Turn off the lights.", room="Bedroom")
+    assert off() == {"Ceiling Lights", "Bed Light"}
+    assert [call["name"] for call in calls()] == ["Ceiling Lights", None]
+
+
 async def test_one_servers_names_are_not_used_on_another(named_home):
     import dataclasses
 
